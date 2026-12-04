@@ -5,10 +5,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:myvibel/app_theme.dart';
-import 'package:myvibel/web_akis_reklam_stub.dart'
-    if (dart.library.js_interop) 'package:myvibel/web_akis_reklam.dart';
 
-/// AdMob yayın kimlikleri. Web reklamı ayrı AdSense birimi ister.
+/// AdMob yayın kimlikleri. Web'de reklam gösterilmez.
 class ReklamKimlikleri {
   static const androidUygulama = 'ca-app-pub-4786108844945952~4156557723';
   static const androidGonderi = 'ca-app-pub-4786108844945952/6117277160';
@@ -95,12 +93,17 @@ class ReklamServis {
   static bool get androidde =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
 
-  /// Android akışında AdMob, web akışında AdSense. Giriş sayfasında yok.
-  static bool get akista => androidde || kIsWeb;
+  /// Yalnızca Android akışında AdMob; web ve iOS reklamsız.
+  static bool get akista => androidde;
 
   static Future<void> baslat() {
     if (!androidde) return Future.value();
-    return _baslatma ??= MobileAds.instance.initialize();
+    return _baslatma ??= () async {
+      await MobileAds.instance.initialize();
+      await MobileAds.instance.updateRequestConfiguration(
+        RequestConfiguration(maxAdContentRating: MaxAdContentRating.pg),
+      );
+    }();
   }
 
   /// Gönderi indeksi veya null (reklam). Tohum aynı kalınca sıra zıplamaz.
@@ -202,9 +205,6 @@ class _GonderiReklamiState extends State<GonderiReklami>
   @override
   Widget build(BuildContext context) {
     super.build(context);
-    if (kIsWeb) {
-      return akisReklamGorunumu(widget.slot);
-    }
     final kayit = _reklamOnbellek[widget.slot];
     final gorunum = kayit?.gorunum;
     if (kayit == null || !kayit.hazir || gorunum == null) {

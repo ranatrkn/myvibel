@@ -84,6 +84,22 @@ class MascotLottieView extends StatefulWidget {
     return 'assets/animations/blue1_5.json';
   }
 
+  static const kutlamaAsset = 'assets/animations/vibel-kutlama.json';
+
+  /// 5→6, 10→11 ve 20→21 geçiş animasyonu. Diğer seviyelerde yok.
+  static String? seviyeGecisAsset(int seviye) {
+    switch (seviye) {
+      case 6:
+        return 'assets/animations/vibel-levelup-5-6-text-parlak.json';
+      case 11:
+        return 'assets/animations/vibel-levelup-10-11-text-parlak.json';
+      case 21:
+        return 'assets/animations/vibel-levelup-20-21-text-parlak.json';
+      default:
+        return null;
+    }
+  }
+
   static Future<void> tumAnimasyonlariOnbellegeAl() =>
       MascotLottieCache.onbellegeAl();
 

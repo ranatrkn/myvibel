@@ -144,7 +144,7 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
   Future<void> _seviyeKuyrugu = Future<void>.value();
   int? _bilinenSeviye;
 
-  // Seviye 6, 11 veya 21'e ulaşınca bir kez kutlama göster.
+  // Her seviye artışında bir kez kutlama. Vil, 6 ve sonrasında yazılır.
   void _seviyeKutlamaBaslat() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
@@ -173,12 +173,14 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
     if (onceki == seviye) return;
     _bilinenSeviye = seviye;
     await prefs.setInt(anahtar, seviye);
-    if (onceki == null || seviye < onceki || !mounted) return;
-    final kutlanacak = MascotServis.kutlamaSeviyeleri
-        .where((s) => s > onceki && s <= seviye)
-        .toList();
-    if (kutlanacak.isEmpty) return;
-    await VibelAnlaticiPaneli.seviyeKutlamasiGoster(context, kutlanacak.last);
+    if (onceki == null || seviye <= onceki || !mounted) return;
+    final vil = await MascotServis.seviyeHediyesiniVer(uid, seviye);
+    if (!mounted) return;
+    await VibelAnlaticiPaneli.seviyeKutlamasiGoster(
+      context,
+      seviye,
+      vil: vil,
+    );
   }
 
   void _sekmeyeGit(int indeks) {

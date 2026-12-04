@@ -25,7 +25,7 @@ class YasalIcerik {
     'Hesabın için adını, kullanıcı adını, e-postanı ve doğum tarihini; paylaştığın gönderi, yorum, beğeni ve mesajları işliyoruz.',
     'E-postan ve doğum tarihin profilinde görünmez.',
     'Verilerin satılmaz. Hizmetin çalışması için Google’ın Firebase altyapısında saklanır; sunucular yurt dışında olabilir.',
-    'Reklam yalnızca 18 yaş üstü kullanıcılara Google aracılığıyla gösterilir. 18 yaşından küçüklere reklam gösterilmez.',
+    'Reklam yalnızca 18 yaş üstü kullanıcılara Google aracılığıyla gösterilir. 18 yaşından küçüklere reklam gösterilmez. Web sitesinde reklam yoktur.',
     'Özel mesajlarını kimse sürekli okumaz; yalnızca şikayet, güvenlik veya kanuni zorunluluk halinde bakılabilir.',
     'Hesabını istediğin zaman Profil → Ayarlar → Hesabı Sil ile silebilirsin.',
     'Veri sorumlusu $veriSorumlusuAdi’dır. Soruların ve KVKK başvuruların için: destek@myvibel.com',
@@ -59,6 +59,17 @@ class YasalIcerik {
     'Kararlara Destek formundan itiraz edilebilir; itirazları bir kişi inceler.',
   ];
 
+  // Kayıt onayları: Koşullar sözleşmedir (kabul edilir); aydınlatma yalnızca
+  // okunduğu beyan edilir, onaya bağlanamaz (KVKK Kurulu 2026/347 ilke kararı).
+  static const kosulOnayMetni =
+      'Kullanım Koşulları’nı okudum ve kabul ediyorum.';
+  static const aydinlatmaBeyanMetni =
+      'KVKK Aydınlatma Metni’ni ve Gizlilik Politikası’nı okudum ve anladım.';
+  static const kosulOnayEksikMesaji =
+      'Kayıt için Kullanım Koşulları’nı kabul etmelisin.';
+  static const aydinlatmaBeyanEksikMesaji =
+      'Kayıt için KVKK Aydınlatma Metni’ni okuduğunu işaretlemelisin.';
+
   static const gizlilikBaslik = '$uygulamaAdi Gizlilik Politikası';
 
   static const gizlilikMetni = '''
@@ -90,14 +101,14 @@ Karakterin adı ve rengi, seviyesi, gelişim puanı, vil (sanal birim); ilerleye
 Oturum bilgisi; Google veya Apple ile giriş yapıldıysa o hizmetin oturum kimliği; App Check kayıtları ve (yalnızca mobil uygulamada) Crashlytics hata kayıtları; destek taleplerinin konusu, metni, kullanıcı kimliği ve durumu; şikayet ve engelleme kayıtları; hesap silinirken isteğe bağlı bırakılan geri bildirim. Destek kaydına uygulama sürümü de yazılabilir.
 
 3.6. Reklam ve çerezler
-Reklam yalnızca 18 yaşını doldurmuş kullanıcılara gösterilir: Android uygulamasında Google AdMob ile, web sitesinde ise giriş yapılmış akışta Google AdSense ile. Google’ın reklam kodu yalnızca bu durumda yüklenir; tanıtım sayfasında, giriş ekranında ve yasal sayfalarda yüklenmez. Reklam gösterilirken Google; IP adresi, tarayıcı veya cihaz bilgisi, çerez ve Android’de reklam kimliği gibi teknik verileri kendi kurallarına göre işleyebilir. MyVibel bu verileri kendi veritabanında saklamaz ve reklam profili çıkarmaz. Bu sürümde ayrı bir reklam onayı ekranı yoktur. 18 yaşından küçük hesaplara reklam gösterilmez. Firebase Analytics kullanılmaz ve pazarlama e-postası gönderilmez. Uzaktan bildirim (FCM) için cihaz kimliği saklanmaz; Vibel hatırlatmaları cihazın kendisinde planlanır.
+Reklam yalnızca Android uygulamasında, 18 yaşını doldurmuş kullanıcılara Google AdMob ile gösterilir. Web sitesinde reklam yoktur ve reklam kodu yüklenmez. Reklam gösterilirken Google; IP adresi, cihaz bilgisi ve reklam kimliği gibi teknik verileri kendi kurallarına göre işleyebilir. MyVibel bu verileri kendi veritabanında saklamaz ve reklam profili çıkarmaz. 18 yaşından küçük hesaplara reklam gösterilmez. Firebase Analytics kullanılmaz ve pazarlama e-postası gönderilmez. Uzaktan bildirim (FCM) için cihaz kimliği saklanmaz; Vibel hatırlatmaları cihazın kendisinde planlanır.
 
 4. Verileri neden ve hangi hukuki sebeple işliyoruz
-Kayıttaki onay kutusu, Kullanım Koşulları ile bu politikanın okunduğunu gösterir. Bu onay, KVKK anlamında her işlem için verilmiş bir açık rıza değildir.
+Kayıtta iki ayrı kutu vardır: Kullanım Koşulları kabul edilir; bu politika ve KVKK Aydınlatma Metni ise yalnızca okunduğu beyan edilir. Bu beyan bir onay veya KVKK anlamında açık rıza değildir.
 • Sözleşmenin kurulması ve yerine getirilmesi: hesap, profil, akış, keşfet, bildirimler, 18 yaş üstü mesajlaşma ve Vibel özellikleri.
 • Kanuni yükümlülük: yaşa göre kısıtlamalar, kayıtların saklanması ve resmi kurumların taleplerinin karşılanması.
 • Meşru menfaat: güvenlik, spam ve kötüye kullanımın önlenmesi, şikayetlerin incelenmesi, Hizmetin çalışır tutulması ve hataların giderilmesi. Bu menfaat, kişinin temel hak ve özgürlüklerinin önüne geçmez.
-• Açık rıza: bu sürümde MyVibel ayrıca reklam onayı almaz ve kişiselleştirilmiş reklam profili çıkarmaz. Google’ın reklam tercihleri, kullanıcının kendi cihaz ve Google hesabı ayarlarından yönetilir.
+• Açık rıza: bu sürümde ayrı bir reklam onayı alınmaz. Android uygulamasında Google’ın reklam tercihleri, cihazın reklam kimliği ayarlarından ve Google hesabı ayarlarından yönetilir. MyVibel kendisi reklam profili çıkarmaz.
 
 5. Hassas (özel nitelikli) veriler
 Irk, sağlık, biyometrik veri, din, sendika üyeliği veya ceza mahkûmiyeti gibi hassas veriler bilerek toplanmaz. Doğum tarihi yalnızca yaş grubunu belirlemek için kullanılır. Kullanıcı bir gönderiye veya mesaja kendi isteğiyle hassas bir bilgi yazarsa, bu bilgi yalnızca o içeriğin yayımlanması veya iletilmesi için işlenir.
@@ -112,11 +123,10 @@ Kişisel veriler satılmaz ve reklam amacıyla başkalarına verilmez. Hizmetin 
 • Firebase Crashlytics: yalnızca mobil uygulama; web sitesinde kullanılmaz
 • Google veya Apple: kullanıcı o giriş yöntemini seçerse
 • Google AdMob: 18 yaş üstü, Android uygulaması
-• Google AdSense: 18 yaş üstü, giriş yapılmış web akışı
 Bu sağlayıcılar, kendi hizmet şartlarına göre veri işleyen veya bağımsız veri sorumlusu sayılır. MyVibel, Google adına reklam profili çıkarmaz.
 
 8. Yurt dışına aktarım
-Firebase ve diğer Google hizmetleri verileri Türkiye dışındaki sunucularda saklayabilir. Bu aktarım, sözleşmenin yerine getirilmesi ve Hizmetin teknik olarak çalışması için zorunludur. Güvence olarak Google’ın geçerli veri işleme şartları esas alınır. Standart sözleşme veya Kurul izni gibi aktarım belgesinin metni, usulüne uygun talep edilirse ve elde bulunduğu ölçüde paylaşılır; bu metne ayrıca eklenmemiştir.
+Firebase ve diğer Google hizmetleri verileri Türkiye dışındaki sunucularda saklayabilir. Bu aktarım, Hizmetin teknik olarak çalışması için gereklidir. Aktarımda Google’ın veri işleme şartlarındaki güvenlik ve gizlilik taahhütleri esas alınır. KVKK’nın 9. maddesi kapsamındaki güvencelere ilişkin bilgi, talep edilmesi halinde verilir.
 
 9. Saklama ve silme
 Hesap açık olduğu sürece veriler, Hizmetin sunulması için gerektiği kadar saklanır. Profil → Ayarlar → Hesabı Sil ile şunlar silinir: giriş hesabı, profil, kullanıcı adı kaydı, gönderiler, beğeniler, silinebilen yorumlar, katılınan sohbetler, takip ve engel kayıtları, ilgili şikayet ve destek kayıtları. Bir adım hata verirse diğer adımlar yine de çalışır. Silme geri alınamaz.
@@ -129,13 +139,13 @@ Hizmet 15 yaşından küçükler için değildir ve onlara sunulmaz. Doğum tari
 18 yaşını dolduran hesap tam özellikli hesaba geçer. Yaş veya hesap kararına itiraz, Destek formundaki «Yaş / hesap itirazı» ile yapılır; otomatik sonuçlanmaz, bir kişi inceler. Yaş sınırı, kanundan doğan diğer yükümlülükleri ortadan kaldırmaz.
 
 11. Çerezler
-Yasal sayfalarda ve tanıtım sayfasında analitik veya reklam çerezi kullanılmaz. Oturumun açık kalması için tarayıcı, Firebase Authentication’ın gerekli çerez veya yerel kayıtlarını tutabilir; şifre sıfırlama sayfası bunun için Firebase kodunu yükler. Giriş yapılmış 18 yaş üstü web akışında AdSense reklam çerezi yerleştirebilir. Tanıtım sayfasındaki Google doğrulama etiketi tek satırlık bir bilgidir; kod çalıştırmaz ve Google’a istek göndermez. Uygulama içindeki web görünümü de aynı Firebase projesini kullanır.
+Web sitesinde analitik veya reklam çerezi kullanılmaz. Oturumun açık kalması için tarayıcı, Firebase Authentication’ın gerekli çerez veya yerel kayıtlarını tutabilir; şifre sıfırlama sayfası bunun için Firebase kodunu yükler. Bu zorunlu kayıtlar için izin gerekmez. Uygulama içindeki web görünümü de aynı Firebase projesini kullanır.
 
 12. Güvenlik
 Verilere erişim, giriş sistemi ve veritabanı kurallarıyla sınırlandırılır. Hiçbir elektronik sistem tamamen güvenli değildir. Bir veri ihlali şüphesinde, kanunun gerektirdiği ölçüde ilgili kişilere ve Kişisel Verileri Koruma Kurulu’na bildirim yapılır.
 
 13. Haklar ve başvuru
-KVKK’nın 11. maddesindeki haklar KVKK Aydınlatma Metni’nde sayılmıştır: https://myvibel.com/kvkk.html
+KVKK’nın 11. maddesindeki hakların ve başvuru yolu KVKK Aydınlatma Metni’nde anlatılmıştır: https://myvibel.com/kvkk.html
 Başvuru destek formuyla yapılır; kimlik doğrulaması istenebilir. Başvuru, bize ulaştıktan sonra en geç 30 gün içinde sonuçlandırılır. İşlem ayrıca bir maliyet gerektirirse Kurul’un belirlediği ücret istenebilir. Başvuru reddedilirse, süresinde cevap verilmezse veya cevap yetersiz bulunursa Kişisel Verileri Koruma Kurulu’na şikâyette bulunulabilir.
 Hangi özelliklerin açık olacağı, beyan edilen doğum tarihine göre otomatik belirlenir. Bu kural kişinin aleyhine bir sonuç doğurursa aynı destek formundan itiraz edilebilir.
 
@@ -159,10 +169,10 @@ Kimlik (ad, soyad, kullanıcı adı, beyan edilen doğum tarihi), iletişim (e-p
 Üyeliğin açılması ve Hizmetin sunulması; sosyal akış, keşfet, bildirim ve Vibel özelliklerinin çalışması; bilgi güvenliği, moderasyon ve kötüye kullanımın önlenmesi; başvuru ve şikayetlerin sonuçlandırılması; hataların giderilmesi ve Hizmetin sürekliliği; 18 yaş üstü hesaplarda Google aracılığıyla reklam gösterilmesi.
 
 4. Hukuki sebepler
-KVKK’nın 5. maddesindeki şu sebepler: bir sözleşmenin kurulması veya yerine getirilmesi için gerekli olması, veri sorumlusunun kanuni yükümlülüğü ve temel hak ve özgürlüklere zarar vermemek kaydıyla meşru menfaat. Kullanım Koşullarını kabul etmek, her işlem için açık rıza vermek anlamına gelmez. Bu sürümde ayrıca reklam onayı alınmaz. 18 yaşından küçük hesaplara reklam gösterilmez. Hassas (özel nitelikli) veri bilerek işlenmediği için KVKK’nın 6. maddesine göre açık rıza da alınmaz.
+KVKK’nın 5. maddesindeki şu sebepler: bir sözleşmenin kurulması veya yerine getirilmesi için gerekli olması, veri sorumlusunun kanuni yükümlülüğü ve temel hak ve özgürlüklere zarar vermemek kaydıyla meşru menfaat. Kullanım Koşullarını kabul etmek, her işlem için açık rıza vermek anlamına gelmez. Bu sürümde ayrıca reklam onayı alınmaz; reklam yalnızca Android uygulamasında gösterilir. 18 yaşından küçük hesaplara reklam gösterilmez. Hassas (özel nitelikli) veri bilerek işlenmediği için KVKK’nın 6. maddesine göre açık rıza da alınmaz.
 
 5. Kimlere aktarılıyor
-Veriler; Hizmetin barındırılması için Google Firebase’e, seçilen giriş yöntemine göre Google veya Apple’a, 18 yaş üstü reklam için Google AdMob veya AdSense’e aktarılabilir. Bu aktarım yurt dışında olabilir. Amaç Hizmetin sunulmasıdır; güvence, ilgili sağlayıcının veri işleme şartlarıdır. Aktarılan tarafların kimliği ve güvence belgesinin metni, KVKK’nın 11. maddesine göre talep edilirse ve elde bulunduğu ölçüde paylaşılır.
+Veriler; Hizmetin barındırılması için Google Firebase’e, seçilen giriş yöntemine göre Google veya Apple’a, Android uygulamasında 18 yaş üstü reklam için Google AdMob’a aktarılabilir. Bu aktarım yurt dışında olabilir. Amaç Hizmetin sunulmasıdır; güvence, ilgili sağlayıcının veri işleme şartlarıdır. Aktarılan tarafların kimliği ve güvence belgesinin metni, KVKK’nın 11. maddesine göre talep edilirse ve elde bulunduğu ölçüde paylaşılır.
 
 6. Veriler nasıl toplanıyor
 Veriler elektronik ortamda; kayıt ve giriş formları, seçilen giriş hizmeti (Google veya Apple), uygulama içi işlemler, destek ve şikayet formları ile güvenlik ve hata kayıtları yoluyla toplanır. Tamamen otomatik verilen tek karar, beyan edilen doğum tarihine göre yaş grubunun belirlenmesidir. Bu karara destek formundan itiraz edilebilir.
@@ -171,16 +181,7 @@ Veriler elektronik ortamda; kayıt ve giriş formları, seçilen giriş hizmeti 
 Veriler, hesap açık olduğu ve işleme amacı gerektirdiği sürece saklanır. Hesap silme Gizlilik Politikası’nda anlatılmıştır. Destek, KVKK ve şikayet kayıtları ile hesap silme geri bildirimi en geç 24 ay içinde silinir veya kimlikle ilişkisi kaldırılır. Zamanaşımı süresi veya devam eden bir uyuşmazlık varsa ilgili kayıt, yalnızca o süreç için daha uzun tutulabilir.
 
 8. Hakların
-KVKK’nın 11. maddesine göre şu haklara sahipsin:
-• kişisel verilerinin işlenip işlenmediğini öğrenme,
-• işlendiyse bununla ilgili bilgi isteme,
-• hangi amaçla işlendiğini ve bu amaca uygun kullanılıp kullanılmadığını öğrenme,
-• yurt içinde veya yurt dışında aktarıldığı üçüncü kişileri bilme,
-• eksik veya yanlış işlendiyse düzeltilmesini isteme,
-• KVKK’nın 7. maddesindeki şartlarla silinmesini veya yok edilmesini isteme,
-• düzeltme ve silme işlemlerinin, verilerin aktarıldığı üçüncü kişilere bildirilmesini isteme,
-• yalnızca otomatik sistemlerle yapılan analiz sonucunda aleyhine bir sonuç çıkmasına itiraz etme,
-• kanuna aykırı işleme nedeniyle zarara uğrarsan zararının giderilmesini isteme.
+KVKK’nın 11. maddesindeki haklara sahipsin. Örneğin verilerinin işlenip işlenmediğini öğrenebilir, bilgi isteyebilir, yanlışsa düzeltilmesini, şartları varsa silinmesini isteyebilir, aktarıldığı kişileri öğrenebilir ve kanuna aykırı işleme yüzünden zarara uğradıysan zararının giderilmesini talep edebilirsin. Hakların tam listesi Kanun’un 11. maddesindedir.
 
 9. Nasıl başvurulur
 Başvuru Türkçe yapılır ve kim olduğunu belirtmelidir; destek formu yeterlidir. Başvurun en geç 30 gün içinde sonuçlandırılır. İşlem ayrıca bir maliyet gerektirirse Kurul’un belirlediği ücret istenebilir. Başvurun reddedilirse, süresinde cevap verilmezse veya cevabı yetersiz bulursan; cevabı öğrendiğin tarihten itibaren 30 gün, her durumda başvuru tarihinden itibaren 60 gün içinde Kişisel Verileri Koruma Kurulu’na şikâyette bulunabilirsin.
@@ -192,7 +193,7 @@ Bu metin uygulamada ve https://myvibel.com/kvkk.html adresinde yayımlanır. Sü
   static const kullanimKosullariBaslik = 'Kullanım Koşulları';
 
   static const kullanimKosullariMetni = '''
-Bu Kullanım Koşulları, $uygulamaAdi’i indiren, kayıt olan veya kullanan sen ile Hizmeti işleten $veriSorumlusuAdi («Hizmeti işleten») arasındaki kuralları belirler. Kayıt sırasında onay kutusunu işaretlemek, bu koşulları okuyup kabul ettiğin anlamına gelir. Kişisel verilerinin nasıl işlendiği ayrıca Gizlilik Politikası ve KVKK Aydınlatma Metni’nde anlatılır. Tüketici olarak 6502 sayılı Tüketicinin Korunması Hakkında Kanun’dan doğan hakların saklıdır.
+Bu Kullanım Koşulları, $uygulamaAdi’i indiren, kayıt olan veya kullanan sen ile Hizmeti işleten $veriSorumlusuAdi («Hizmeti işleten») arasındaki kuralları belirler. Kayıt sırasında «Kullanım Koşulları’nı okudum ve kabul ediyorum» kutusunu işaretlemek, bu koşulları kabul ettiğin anlamına gelir. Kişisel verilerinin nasıl işlendiği ayrıca Gizlilik Politikası ve KVKK Aydınlatma Metni’nde anlatılır. Tüketici olarak 6502 sayılı Tüketicinin Korunması Hakkında Kanun’dan doğan hakların saklıdır.
 
 1. Hizmet nedir
 $uygulamaAdi; metin gönderi, yorum, beğeni ve alıntı ile sosyal paylaşım, mesajlaşma, keşfet, bildirimler ve Vibel karakteriyle oyunlaştırma sunan bir platformdur. Bu sürümde fotoğraf veya video yükleme özelliği yoktur.

@@ -886,10 +886,12 @@ class ProfilePageState extends State<ProfilePage> {
   }
 
   // Hesap gizliliğini değiştir
-  Future<void> hesapGizliliginiDegistir(bool yeniDeger) async {
-    if (YasHesapKontrol.maybeOf(context)?.cocukHesabi == true) return;
+  /// Başarısız olursa false döner; çağıran anahtarı eski haline getirir.
+  Future<bool> hesapGizliliginiDegistir(bool yeniDeger) async {
+    if (YasHesapKontrol.maybeOf(context)?.cocukHesabi == true) return false;
     final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    if (user == null) return false;
+    final messenger = ScaffoldMessenger.of(context);
 
     // hata yakalamalı blok
     try {
@@ -903,19 +905,24 @@ class ProfilePageState extends State<ProfilePage> {
         yeniDeger,
       );
 
+      messenger.hideCurrentSnackBar();
       mesajGoster(
         yeniDeger
             ? "Hesabın gizli yapıldı. Gönderilerin başkalarına görünmez."
             : "Hesabın herkese açık yapıldı.",
+        tip: VibeMesajTipi.basari,
       );
+      return true;
       // hata yakala
     } catch (e) {
+      messenger.hideCurrentSnackBar();
       mesajGoster(
         internetAwareErrorMessage(
           error: e,
           fallback: "Gizlilik ayarı güncellenemedi.",
         ),
       );
+      return false;
     }
   }
 
@@ -1009,10 +1016,12 @@ class ProfilePageState extends State<ProfilePage> {
                                 color: sheetVibe.mutedText, fontSize: 12),
                           ),
                           value: hesapGizli,
-                          activeColor: Colors.redAccent,
                           onChanged: (value) async {
                             sheetSetState(() => hesapGizli = value);
-                            await hesapGizliliginiDegistir(value);
+                            final tamam = await hesapGizliliginiDegistir(value);
+                            if (!tamam && hesapGizli == value) {
+                              sheetSetState(() => hesapGizli = !value);
+                            }
                           },
                         ),
                       if (YasHesapKontrol.maybeOf(context)?.cocukHesabi ==

@@ -882,6 +882,45 @@ class MascotServis {
         mesaj.contains('dinleniyor');
   }
 
+  /// 6–20: 50 vil, 21 ve sonrası: 100 vil. 6'dan önce cüzdan kapalı.
+  static int vilOdulu(int seviye) {
+    if (seviye < toklukAcilisSeviyesi) return 0;
+    if (seviye <= 20) return 50;
+    return 100;
+  }
+
+  /// Bu seviyeye daha önce vil yazılmadıysa bir kez yazar. 0 ise hediye yoktu
+  /// ya da yazım olmadı.
+  static Future<int> seviyeHediyesiniVer(String uid, int seviye) async {
+    final odul = vilOdulu(seviye);
+    if (!enabled || uid.isEmpty || odul == 0) return 0;
+    final ref = _db.collection('users').doc(uid);
+    try {
+      return await _db.runTransaction((tx) async {
+        final snap = await tx.get(ref);
+        final ham = snap.data()?['robot'];
+        if (ham is! Map) return 0;
+        final robot = Map<String, dynamic>.from(ham);
+        if (_int(robot['seviye'], 1) != seviye) return 0;
+        final hamAlinan = robot['alinanVilSeviyeleri'];
+        final alinan = hamAlinan is Map
+            ? Map<String, dynamic>.from(hamAlinan)
+            : <String, dynamic>{};
+        final anahtar = '$seviye';
+        if (alinan[anahtar] == true) return 0;
+        alinan[anahtar] = true;
+        tx.update(ref, {
+          'robot.etkilesimPuani': _int(robot['etkilesimPuani'], 0) + odul,
+          'robot.alinanVilSeviyeleri': alinan,
+        });
+        return odul;
+      });
+    } catch (e) {
+      debugPrint('Seviye hediyesi yazılamadı: $e');
+      return 0;
+    }
+  }
+
   /// Yeni bir özelliğin açıldığı ve kutlama gösterilen seviyeler.
   static const kutlamaSeviyeleri = [
     toklukAcilisSeviyesi,
@@ -1325,6 +1364,7 @@ class MascotServis {
       ..['uykuBaslangicMs'] = 0
       ..['uykuBaslangicEnerji'] = 0
       ..['kazanilanSeviyeOdulleri'] = <int>[]
+      ..['alinanVilSeviyeleri'] = <String, dynamic>{}
       ..['sonToklukPozitifMs'] = simdiMs
       ..['sonUygulamaMs'] = simdiMs
       ..['sonEtkilesimMs'] = simdiMs

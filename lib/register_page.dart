@@ -34,7 +34,8 @@ class _RegisterPageState extends State<RegisterPage> {
   bool isLoading = false;
   bool googleYukleniyor = false;
   bool appleYukleniyor = false;
-  bool gizlilikOnayi = false;
+  bool kosullarOnayi = false;
+  bool aydinlatmaOkundu = false;
   DateTime? dogumTarihi;
 
   bool get _sosyalYukleniyor => googleYukleniyor || appleYukleniyor;
@@ -109,10 +110,13 @@ class _RegisterPageState extends State<RegisterPage> {
       return;
     }
 
-    if (!gizlilikOnayi) {
-      mesajGoster(
-        'Kayıt için Gizlilik Politikası, KVKK Aydınlatma Metni ve Kullanım Koşulları\'nı onaylamalısın.',
-      );
+    if (!kosullarOnayi) {
+      mesajGoster(YasalIcerik.kosulOnayEksikMesaji);
+      return;
+    }
+
+    if (!aydinlatmaOkundu) {
+      mesajGoster(YasalIcerik.aydinlatmaBeyanEksikMesaji);
       return;
     }
 
@@ -310,16 +314,29 @@ class _RegisterPageState extends State<RegisterPage> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       CheckboxListTile(
-                        value: gizlilikOnayi,
+                        value: kosullarOnayi,
                         contentPadding: EdgeInsets.zero,
                         activeColor: vibe.primaryButton,
                         title: const Text(
-                          'Gizlilik Politikası, KVKK Aydınlatma Metni ve Kullanım Koşulları\'nı okudum, kabul ediyorum.',
+                          YasalIcerik.kosulOnayMetni,
                           style: TextStyle(fontSize: 12),
                         ),
                         controlAffinity: ListTileControlAffinity.leading,
                         onChanged: (v) {
-                          setState(() => gizlilikOnayi = v == true);
+                          setState(() => kosullarOnayi = v == true);
+                        },
+                      ),
+                      CheckboxListTile(
+                        value: aydinlatmaOkundu,
+                        contentPadding: EdgeInsets.zero,
+                        activeColor: vibe.primaryButton,
+                        title: const Text(
+                          YasalIcerik.aydinlatmaBeyanMetni,
+                          style: TextStyle(fontSize: 12),
+                        ),
+                        controlAffinity: ListTileControlAffinity.leading,
+                        onChanged: (v) {
+                          setState(() => aydinlatmaOkundu = v == true);
                         },
                       ),
                       Wrap(

@@ -415,6 +415,28 @@ service cloud.firestore {
             .affectedKeys().hasOnly(['etkilesimPuani']);
     }
 
+    // Seviye hediyesi: 6–20 arası +50, 21 ve sonrası +100. Seviye bu yazımda
+    // değişmez; aynı seviye ikinci kez yazılamaz.
+    function ownerSeviyeHediyeOk() {
+      let seviye = robotSeviyeFrom(resource.data);
+      let anahtar = string(seviye);
+      let onceki = resource.data.robot.get('alinanVilSeviyeleri', {});
+      let sonraki = request.resource.data.robot.get('alinanVilSeviyeleri', {});
+      return changedOnly(['robot'])
+        && resource.data.robot is map
+        && seviye >= 6
+        && robotSeviyeFrom(request.resource.data) == seviye
+        && robotGelisimFrom(request.resource.data) == robotGelisimFrom(resource.data)
+        && robotEtkilesimPuaniChangedBy(seviye >= 21 ? 100 : 50)
+        && request.resource.data.robot.diff(resource.data.robot)
+            .affectedKeys().hasOnly(['etkilesimPuani', 'alinanVilSeviyeleri'])
+        && onceki is map
+        && sonraki is map
+        && sonraki.size() == onceki.size() + 1
+        && sonraki[anahtar] == true
+        && !onceki.keys().hasAny([anahtar]);
+    }
+
     // Ödüllü reklam: +15 vil, Türkiye gününe göre günde en fazla 5.
     function ownerReklamVilOk() {
       let eski = resource.data.get('reklamVil', null);
@@ -1651,6 +1673,7 @@ service cloud.firestore {
       allow update: if (isOwner(userId) && ownerRobotGorunumOk())
         || (isOwner(userId) && ownerRobotBakimOk())
         || (isOwner(userId) && ownerReklamVilOk())
+        || (isOwner(userId) && ownerSeviyeHediyeOk())
         || ownerYemekKisaOk(userId)
         || ownerGonderiSayacOk(userId)
         || (isOwner(userId) && ownerSosyalMaskotOdulYazOk())
