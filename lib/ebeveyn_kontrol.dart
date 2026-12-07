@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -10,66 +11,407 @@ import 'package:myvibel/vibe_snackbar.dart';
 import 'package:myvibel/widgets/vibe_gradient_scaffold.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 15–17 yaş hesabı için cihaz içi günlük süre ve ebeveyn PIN.
+/// 15–17 yaş günlük süresi ve ebeveyn PIN'i.
+///
+/// Ayar ve kullanım `users/{uid}/private/ebeveyn` belgesindedir (yalnız sahip
+/// okur). PIN özeti ayrı bir belgededir ve istemci onu okuyamaz. Tahmin
+/// `ebeveynDeneme` belgesine sunucu zaman damgasıyla yazılır; eski özet
+/// yeniden oynatılamaz. Ayrıntı: `docs/ebeveyn-kontrol.md`.
+///
+/// 5 yanlış denemeden sonra 15 dakika kilit, yalnız bu uygulama yanlış
+/// denemeyi kendi yazar ise oluşur. Yamalı istemci sayacı atlayabilir.
+/// Yeni PIN en az 6 hanedir; eski 4 haneli PIN doğrulamada durur.
+///
+/// Garanti etmediği şey: süre ancak uygulama yazarsa artar. Değiştirilmiş bir
+/// istemci dakikayı hiç yazmayabilir. Kurallar düşürmeyi ve PIN'siz limit
+/// değişimini keser; stok uygulamanın site verisini silmesini veya başka
+/// tarayıcıyı keser. Gün sınırı UTC gece yarısıdır (Türkiye'de 03:00).
 class EbeveynKontrol {
   EbeveynKontrol._();
 
   static const varsayilanDk = 90;
   static const minDk = 15;
   static const maxDk = 180;
+  static const yeniPinMinHane = 6;
+  static const _kilitMs = 15 * 60 * 1000;
+  static const _denemeTavan = 5;
+
+  static final FirebaseFirestore _db = FirebaseFirestore.instance;
+  static final Map<String, Future<void>> _hazir = {};
 
   static String _pinAnahtar(String uid) => 'ebeveyn_pin_$uid';
   static String _sureAnahtar(String uid) => 'ebeveyn_sure_dk_$uid';
   static String _kullanimAnahtar(String uid, String gun) =>
       'ebeveyn_kullanim_${uid}_$gun';
+  static String _onbellekAnahtar(String uid) => 'ebeveyn_onbellek_$uid';
+
+  static DocumentReference<Map<String, dynamic>> _ayarRef(String uid) =>
+      _db.collection('users').doc(uid).collection('private').doc('ebeveyn');
+
+  static DocumentReference<Map<String, dynamic>> _pinRef(String uid) =>
+      _db.collection('users').doc(uid).collection('private').doc('ebeveynPin');
+
+  static DocumentReference<Map<String, dynamic>> _denemeRef(String uid) => _db
+      .collection('users')
+      .doc(uid)
+      .collection('private')
+      .doc('ebeveynDeneme');
+
+  static int utcGun([DateTime? now]) =>
+      (now ?? DateTime.now()).toUtc().millisecondsSinceEpoch ~/ 86400000;
 
   static String _gunKodu([DateTime? now]) {
     final d = now ?? DateTime.now();
     return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
   }
 
-  static String pinOzeti(String pin) =>
-      sha256.convert(utf8.encode('myvibel-ebeveyn:$pin')).toString();
+  /// [eski] true: taşınan yerel özet (`uid` yok). Yeni PIN'ler uid bağlar.
+  static String pinOzeti(String uid, String pin, {bool eski = false}) {
+    final ham = eski ? 'myvibel-ebeveyn:$pin' : 'myvibel-ebeveyn:$uid:$pin';
+    return sha256.convert(utf8.encode(ham)).toString();
+  }
+
+  static int _int(dynamic value, int varsayilan) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return varsayilan;
+  }
+
+  static Future<void> hazirla(String uid) {
+    return _hazir.putIfAbsent(uid, () => _sunucuyuHazirla(uid));
+  }
+
+  static Future<void> _sunucuyuHazirla(String uid) async {
+    final ref = _ayarRef(uid);
+    final snap = await ref.get();
+    if (snap.exists) {
+      await _yerelAyarlariSil(uid);
+      await _onbellegeYaz(uid, snap.data());
+      return;
+    }
+    final prefs = await SharedPreferences.getInstance();
+    final eskiPin = prefs.getString(_pinAnahtar(uid)) ?? '';
+    final eskiLimit = prefs.getInt(_sureAnahtar(uid));
+    final eskiKullanim = _yerelKullanim(prefs, uid);
+    if (eskiPin.isNotEmpty) {
+      await _pinBelgesiKur(
+        uid: uid,
+        ozet: eskiPin,
+        sema: 1,
+        limit: (eskiLimit ?? varsayilanDk).clamp(minDk, maxDk),
+        kullanim: eskiKullanim,
+      );
+    } else {
+      await _varsayilanKur(uid, kullanim: eskiKullanim);
+    }
+    await _yerelAyarlariSil(uid);
+  }
+
+  static int _yerelKullanim(SharedPreferences prefs, String uid) {
+    final bugun = prefs.getInt(_kullanimAnahtar(uid, _gunKodu())) ?? 0;
+    final dun = DateTime.now().subtract(const Duration(days: 1));
+    final onceki = prefs.getInt(_kullanimAnahtar(uid, _gunKodu(dun))) ?? 0;
+    final deger = bugun > onceki ? bugun : onceki;
+    return deger.clamp(0, 24 * 60);
+  }
+
+  static Future<void> _varsayilanKur(String uid, {required int kullanim}) async {
+    await _ayarRef(uid).set({
+      'limitDk': varsayilanDk,
+      'gun': utcGun(),
+      'kullanilanDk': kullanim.clamp(0, 24 * 60),
+      'pinVar': false,
+      'pinDeneme': 0,
+      'kilitBitisMs': 0,
+      'sonOnayMs': 0,
+      'sema': 2,
+    });
+    await _onbellegeYaz(uid, {
+      'limitDk': varsayilanDk,
+      'kullanilanDk': kullanim,
+    });
+  }
+
+  static Future<void> _pinBelgesiKur({
+    required String uid,
+    required String ozet,
+    required int sema,
+    required int limit,
+    required int kullanim,
+  }) async {
+    final batch = _db.batch();
+    batch.set(_pinRef(uid), {
+      'pinOzet': ozet,
+      'pinDeneme': 0,
+      'kilitBitisMs': 0,
+      'onayMs': 0,
+    });
+    batch.set(_ayarRef(uid), {
+      'limitDk': limit.clamp(minDk, maxDk),
+      'gun': utcGun(),
+      'kullanilanDk': kullanim.clamp(0, 24 * 60),
+      'pinVar': true,
+      'pinDeneme': 0,
+      'kilitBitisMs': 0,
+      'sonOnayMs': 0,
+      'sema': sema,
+    });
+    await batch.commit();
+  }
+
+  static Future<void> _yerelAyarlariSil(String uid) async {
+    final prefs = await SharedPreferences.getInstance();
+    final anahtarlar = prefs
+        .getKeys()
+        .where(
+          (k) =>
+              k == _pinAnahtar(uid) ||
+              k == _sureAnahtar(uid) ||
+              k.startsWith('ebeveyn_kullanim_${uid}_'),
+        )
+        .toList();
+    for (final anahtar in anahtarlar) {
+      await prefs.remove(anahtar);
+    }
+  }
+
+  static Future<void> _onbellegeYaz(String uid, Map<String, dynamic>? veri) async {
+    if (veri == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      _onbellekAnahtar(uid),
+      jsonEncode({
+        'limitDk': _int(veri['limitDk'], varsayilanDk),
+        'kullanilanDk': _int(veri['kullanilanDk'], 0),
+        'gun': _int(veri['gun'], utcGun()),
+        'pinVar': veri['pinVar'] == true,
+        'kilitBitisMs': _int(veri['kilitBitisMs'], 0),
+      }),
+    );
+  }
+
+  static Future<Map<String, dynamic>?> _onbellekOku(String uid) async {
+    final prefs = await SharedPreferences.getInstance();
+    final ham = prefs.getString(_onbellekAnahtar(uid));
+    if (ham == null || ham.isEmpty) return null;
+    try {
+      final cozulen = jsonDecode(ham);
+      if (cozulen is Map) return Map<String, dynamic>.from(cozulen);
+    } catch (_) {}
+    return null;
+  }
+
+  static Future<Map<String, dynamic>?> _ayarOku(String uid) async {
+    try {
+      await hazirla(uid);
+      final snap = await _ayarRef(uid).get();
+      final veri = snap.data();
+      if (veri != null) await _onbellegeYaz(uid, veri);
+      return veri;
+    } catch (_) {
+      return _onbellekOku(uid);
+    }
+  }
 
   static Future<int> gunlukLimitDk(String uid) async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_sureAnahtar(uid)) ?? varsayilanDk;
+    final veri = await _ayarOku(uid);
+    return _int(veri?['limitDk'], varsayilanDk).clamp(minDk, maxDk);
   }
 
   static Future<int> bugunKullanilanDk(String uid) async {
-    final prefs = await SharedPreferences.getInstance();
-    return prefs.getInt(_kullanimAnahtar(uid, _gunKodu())) ?? 0;
+    final veri = await _ayarOku(uid);
+    if (veri == null) return 0;
+    if (_int(veri['gun'], 0) != utcGun()) return 0;
+    return _int(veri['kullanilanDk'], 0);
   }
 
   static Future<bool> pinVarMi(String uid) async {
-    final prefs = await SharedPreferences.getInstance();
-    return (prefs.getString(_pinAnahtar(uid)) ?? '').isNotEmpty;
+    final veri = await _ayarOku(uid);
+    return veri?['pinVar'] == true;
   }
 
-  static Future<bool> pinDogruMu(String uid, String pin) async {
-    final prefs = await SharedPreferences.getInstance();
-    final kayit = prefs.getString(_pinAnahtar(uid)) ?? '';
-    if (kayit.isEmpty) return false;
-    return kayit == pinOzeti(pin);
+  static Stream<DocumentSnapshot<Map<String, dynamic>>> ayarAkisi(String uid) {
+    return _ayarRef(uid).snapshots();
   }
 
-  static Future<void> pinVeSureKaydet({
+  static Future<int> kilitBitisMs(String uid) async {
+    final veri = await _ayarOku(uid);
+    return _int(veri?['kilitBitisMs'], 0);
+  }
+
+  /// Stok uygulama her dakika bir kez çağırır. Kurallar en fazla +15 ve
+  /// gün dönüşünde sıfırlamaya izin verir; düşürmeye izin vermez.
+  static Future<void> dakikaEkle(String uid, int dakika) async {
+    if (dakika <= 0) return;
+    final adim = dakika > 15 ? 15 : dakika;
+    try {
+      await hazirla(uid);
+      await _db.runTransaction((tx) async {
+        final snap = await tx.get(_ayarRef(uid));
+        final veri = snap.data();
+        if (veri == null) return;
+        final bugun = utcGun();
+        final gun = _int(veri['gun'], bugun);
+        if (gun != bugun) {
+          tx.update(_ayarRef(uid), {
+            'gun': bugun,
+            'kullanilanDk': adim,
+          });
+          return;
+        }
+        final kullanilan = _int(veri['kullanilanDk'], 0);
+        tx.update(_ayarRef(uid), {
+          'kullanilanDk': (kullanilan + adim).clamp(0, 24 * 60),
+        });
+      });
+    } catch (e) {
+      debugPrint('Ebeveyn dakikası yazılamadı: $e');
+    }
+  }
+
+  /// null dönerse PIN kabul edildi. Aksi halde kullanıcıya gösterilecek metin.
+  static Future<String?> pinVeSureKaydet({
     required String uid,
     required String pin,
     required int dakika,
+    String? yeniPin,
   }) async {
-    final prefs = await SharedPreferences.getInstance();
-    final dk = dakika.clamp(minDk, maxDk);
-    await prefs.setString(_pinAnahtar(uid), pinOzeti(pin));
-    await prefs.setInt(_sureAnahtar(uid), dk);
+    final veri = await _ayarOku(uid);
+    if (veri == null) return 'Bağlantı yok. Tekrar dene.';
+    final limit = dakika.clamp(minDk, maxDk);
+    if (veri['pinVar'] != true) {
+      final aday = (yeniPin ?? pin).trim();
+      if (aday.length < yeniPinMinHane) {
+        return 'PIN en az 6 hane olmalı.';
+      }
+      if (_int(veri['gun'], 0) != utcGun()) {
+        await dakikaEkle(uid, 1);
+      }
+      try {
+        final batch = _db.batch();
+        batch.set(_pinRef(uid), {
+          'pinOzet': pinOzeti(uid, aday),
+          'pinDeneme': 0,
+          'kilitBitisMs': 0,
+          'onayMs': 0,
+        });
+        batch.update(_ayarRef(uid), {
+          'pinVar': true,
+          'sema': 2,
+          'limitDk': limit,
+          'pinDeneme': 0,
+          'kilitBitisMs': 0,
+        });
+        await batch.commit();
+      } on FirebaseException catch (e) {
+        debugPrint('Ebeveyn PIN kurulamadı: $e');
+        return 'Kaydedilemedi. Tekrar dene.';
+      }
+      return null;
+    }
+    return _pinliYaz(
+      uid: uid,
+      pin: pin,
+      veri: veri,
+      limitDk: limit,
+      kullanilanDk: _int(veri['kullanilanDk'], 0),
+      yeniPin: yeniPin,
+    );
   }
 
-  static Future<void> dakikaEkle(String uid, int dakika) async {
-    if (dakika <= 0) return;
-    final prefs = await SharedPreferences.getInstance();
-    final key = _kullanimAnahtar(uid, _gunKodu());
-    final once = prefs.getInt(key) ?? 0;
-    await prefs.setInt(key, (once + dakika).clamp(0, 24 * 60));
+  static Future<String?> pinIleKullanimDusur(String uid, String pin) async {
+    final veri = await _ayarOku(uid);
+    if (veri == null || veri['pinVar'] != true) {
+      return 'Önce bir PIN belirlenmeli.';
+    }
+    final kullanilan = _int(veri['kullanilanDk'], 0);
+    final dusen = (kullanilan - 30).clamp(0, 24 * 60);
+    return _pinliYaz(
+      uid: uid,
+      pin: pin,
+      veri: veri,
+      limitDk: _int(veri['limitDk'], varsayilanDk),
+      kullanilanDk: dusen,
+    );
+  }
+
+  static Future<String?> _pinliYaz({
+    required String uid,
+    required String pin,
+    required Map<String, dynamic> veri,
+    required int limitDk,
+    required int kullanilanDk,
+    String? yeniPin,
+  }) async {
+    final simdi = DateTime.now().millisecondsSinceEpoch;
+    final kilit = _int(veri['kilitBitisMs'], 0);
+    final sema = _int(veri['sema'], 2);
+    final adayYeni = yeniPin?.trim() ?? '';
+    if (adayYeni.isNotEmpty && adayYeni.length < yeniPinMinHane) {
+      return 'PIN en az 6 hane olmalı.';
+    }
+    final ozet = pinOzeti(uid, pin, eski: sema == 1);
+    final yeniOzet = adayYeni.isNotEmpty ? pinOzeti(uid, adayYeni) : null;
+    try {
+      final batch = _db.batch();
+      batch.set(_denemeRef(uid), {
+        'ozet': ozet,
+        'zaman': FieldValue.serverTimestamp(),
+      });
+      final pinYaz = <String, dynamic>{
+        'onayMs': simdi,
+        'pinDeneme': 0,
+        'kilitBitisMs': 0,
+      };
+      if (yeniOzet != null) pinYaz['pinOzet'] = yeniOzet;
+      batch.update(_pinRef(uid), pinYaz);
+      batch.update(_ayarRef(uid), {
+        'sonOnayMs': simdi,
+        'pinDeneme': 0,
+        'kilitBitisMs': 0,
+        'pinVar': true,
+        'limitDk': limitDk.clamp(minDk, maxDk),
+        'kullanilanDk': kullanilanDk.clamp(0, 24 * 60),
+        'sema': yeniOzet != null ? 2 : sema,
+      });
+      await batch.commit();
+      return null;
+    } on FirebaseException catch (e) {
+      if (e.code != 'permission-denied') {
+        debugPrint('Ebeveyn PIN yazısı: $e');
+        return 'Kaydedilemedi. Tekrar dene.';
+      }
+    }
+    if (kilit > simdi) {
+      return 'Çok fazla deneme. Bir süre sonra tekrar dene.';
+    }
+    final kilitGecti = kilit > 0 && kilit <= simdi;
+    final taban = kilitGecti ? 0 : _int(veri['pinDeneme'], 0);
+    final deneme = taban + 1;
+    final yeniKilit =
+        deneme >= _denemeTavan ? simdi + _kilitMs : (kilitGecti ? 0 : kilit);
+    try {
+      final batch = _db.batch();
+      batch.set(_denemeRef(uid), {
+        'ozet': ozet,
+        'zaman': FieldValue.serverTimestamp(),
+      });
+      batch.update(_pinRef(uid), {
+        'pinDeneme': deneme,
+        'kilitBitisMs': yeniKilit,
+      });
+      batch.update(_ayarRef(uid), {
+        'pinDeneme': deneme,
+        'kilitBitisMs': yeniKilit,
+      });
+      await batch.commit();
+    } on FirebaseException catch (e) {
+      debugPrint('Ebeveyn deneme sayacı: $e');
+    }
+    if (deneme >= _denemeTavan) {
+      return 'Çok fazla deneme. 15 dakika sonra tekrar dene.';
+    }
+    return 'PIN hatalı.';
   }
 }
 
@@ -85,13 +427,15 @@ class EbeveynSureKapisi extends StatefulWidget {
 class _EbeveynSureKapisiState extends State<EbeveynSureKapisi>
     with WidgetsBindingObserver {
   Timer? _timer;
+  StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>? _ayarAkisi;
   bool _limitDoldu = false;
+  String? _dinlenenUid;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_yenile());
+    unawaited(_dinlemeyiKur());
     _timer = Timer.periodic(const Duration(minutes: 1), (_) {
       unawaited(_tik());
     });
@@ -101,36 +445,48 @@ class _EbeveynSureKapisiState extends State<EbeveynSureKapisi>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
+    _ayarAkisi?.cancel();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) unawaited(_yenile());
+    if (state == AppLifecycleState.resumed) unawaited(_tik());
+  }
+
+  Future<void> _dinlemeyiKur() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (uid == null || uid == _dinlenenUid) return;
+    _dinlenenUid = uid;
+    try {
+      await EbeveynKontrol.hazirla(uid);
+    } catch (e) {
+      debugPrint('Ebeveyn ayarı hazırlanamadı: $e');
+    }
+    if (!mounted || _dinlenenUid != uid) return;
+    await _ayarAkisi?.cancel();
+    _ayarAkisi = EbeveynKontrol.ayarAkisi(uid).listen((snap) {
+      final veri = snap.data();
+      if (veri == null || !mounted) return;
+      final limit = EbeveynKontrol._int(veri['limitDk'], EbeveynKontrol.varsayilanDk);
+      final gun = EbeveynKontrol._int(veri['gun'], 0);
+      final kullanilan = gun == EbeveynKontrol.utcGun()
+          ? EbeveynKontrol._int(veri['kullanilanDk'], 0)
+          : 0;
+      setState(() => _limitDoldu = kullanilan >= limit);
+    });
   }
 
   Future<void> _tik() async {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
     await EbeveynKontrol.dakikaEkle(uid, 1);
-    await _yenile();
-  }
-
-  Future<void> _yenile() async {
-    final uid = FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null) return;
-    final limit = await EbeveynKontrol.gunlukLimitDk(uid);
-    final kullanilan = await EbeveynKontrol.bugunKullanilanDk(uid);
-    if (!mounted) return;
-    setState(() {
-      _limitDoldu = kullanilan >= limit;
-    });
   }
 
   @override
   Widget build(BuildContext context) {
     if (!_limitDoldu) return widget.child;
-    return _SureDolduEkrani(onPinIleAc: _yenile);
+    return _SureDolduEkrani(onPinIleAc: () async {});
   }
 }
 
@@ -203,18 +559,11 @@ Future<bool> ebeveynPinIleSureAc(BuildContext context) async {
   }
   final pin = await _pinSor(context, 'Ebeveyn PIN');
   if (pin == null) return false;
-  if (!await EbeveynKontrol.pinDogruMu(uid, pin)) {
-    if (context.mounted) {
-      vibeSnackbarGoster(
-        context,
-        'PIN hatalı.',
-        tip: VibeMesajTipi.hata,
-      );
-    }
-    return false;
+  final hata = await EbeveynKontrol.pinIleKullanimDusur(uid, pin);
+  if (hata != null && context.mounted) {
+    vibeSnackbarGoster(context, hata, tip: VibeMesajTipi.hata);
   }
-  await EbeveynKontrol.dakikaEkle(uid, -30);
-  return true;
+  return hata == null;
 }
 
 Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
@@ -272,7 +621,9 @@ Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
                   keyboardType: TextInputType.number,
                   maxLength: 8,
                   decoration: InputDecoration(
-                    labelText: pinVar ? 'Yeni PIN (isteğe bağlı)' : 'PIN belirle (4–8 hane)',
+                    labelText: pinVar
+                        ? 'Yeni PIN (isteğe bağlı, en az 6 hane)'
+                        : 'PIN belirle (6–8 hane)',
                   ),
                 ),
                 Text('Günlük süre: ${dakika.round()} dk'),
@@ -285,37 +636,55 @@ Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
                 ),
                 FilledButton(
                   onPressed: () async {
-                    if (pinVar) {
-                      if (!await EbeveynKontrol.pinDogruMu(uid, pinCtrl.text)) {
-                        if (ctx.mounted) {
-                          vibeSnackbarGoster(
-                            ctx,
-                            'PIN hatalı.',
-                            tip: VibeMesajTipi.hata,
-                          );
-                        }
-                        return;
-                      }
-                    }
                     final yeniPin = yeniPinCtrl.text.trim();
-                    final pin = yeniPin.isNotEmpty
-                        ? yeniPin
-                        : (pinVar ? pinCtrl.text : '');
-                    if (pin.length < 4) {
+                    final pin = pinVar ? pinCtrl.text : yeniPin;
+                    if (!pinVar && yeniPin.length < EbeveynKontrol.yeniPinMinHane) {
                       if (ctx.mounted) {
                         vibeSnackbarGoster(
                           ctx,
-                          'PIN en az 4 hane olmalı.',
+                          'PIN en az 6 hane olmalı.',
                           tip: VibeMesajTipi.uyari,
                         );
                       }
                       return;
                     }
-                    await EbeveynKontrol.pinVeSureKaydet(
+                    if (pinVar && pin.trim().isEmpty) {
+                      if (ctx.mounted) {
+                        vibeSnackbarGoster(
+                          ctx,
+                          'Mevcut PIN gerekli.',
+                          tip: VibeMesajTipi.uyari,
+                        );
+                      }
+                      return;
+                    }
+                    if (yeniPin.isNotEmpty &&
+                        yeniPin.length < EbeveynKontrol.yeniPinMinHane) {
+                      if (ctx.mounted) {
+                        vibeSnackbarGoster(
+                          ctx,
+                          'PIN en az 6 hane olmalı.',
+                          tip: VibeMesajTipi.uyari,
+                        );
+                      }
+                      return;
+                    }
+                    final hata = await EbeveynKontrol.pinVeSureKaydet(
                       uid: uid,
                       pin: pin,
                       dakika: dakika.round(),
+                      yeniPin: pinVar && yeniPin.isNotEmpty ? yeniPin : null,
                     );
+                    if (hata != null) {
+                      if (ctx.mounted) {
+                        vibeSnackbarGoster(
+                          ctx,
+                          hata,
+                          tip: VibeMesajTipi.hata,
+                        );
+                      }
+                      return;
+                    }
                     kaydedildi = true;
                     if (ctx.mounted) Navigator.pop(ctx);
                   },

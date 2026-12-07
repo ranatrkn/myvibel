@@ -79,7 +79,7 @@ if (Test-Path $assetsDir) {
   $html = $html.Replace("assetBase: '/app/'", "assetBase: '/app/v/$surum/'")
 
   # main.dart.js de surum klasorunde: /app/v/** immutable, tekrar ziyarette indirilmez.
-  $girisSatiri = "var entry = 'main.dart.js?v=' + encodeURIComponent(serviceWorkerVersion || String(Date.now()));"
+  $girisSatiri = "var entry = 'main.dart.js';"
   if (-not $html.Contains($girisSatiri)) {
     throw "app/index.html icinde main.dart.js giris satiri bulunamadi."
   }
@@ -95,7 +95,7 @@ if (Test-Path $assetsDir) {
 Copy-Item (Join-Path $root 'hosting\public\root-index.html') (Join-Path $webRoot 'index.html') -Force
 Write-Host 'Kok landing: / (SEO) + CTA /app/'
 
-$seo = @('robots.txt', 'sitemap.xml', 'site-common.css', 'ads.txt', 'favicon.png', 'favicon.ico')
+$seo = @('robots.txt', 'sitemap.xml', 'site-common.css', 'ads.txt', 'favicon.png', 'favicon.ico', 'og.png')
 foreach ($file in $seo) {
   $src = Join-Path $root "hosting\public\$file"
   if (-not (Test-Path $src)) {

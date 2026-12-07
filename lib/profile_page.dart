@@ -486,9 +486,6 @@ class ProfilePageState extends State<ProfilePage> {
               'email': emailNorm,
               'updatedAt': FieldValue.serverTimestamp(),
             }, SetOptions(merge: true));
-            await userRef.collection('private').doc('loginEmail').set({
-              'email': emailNorm,
-            });
           } catch (e) {
             debugPrint('profil private email: $e');
           }

@@ -1,0 +1,8 @@
+{
+  "name": "myvibel-migrasyon",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "firebase-admin": "^13.6.0"
+  }
+}

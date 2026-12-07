@@ -1,7 +1,9 @@
 // Hesap silme: Firestore ve Auth verilerini temizler.
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'apple_giris_servis.dart';
 import 'auth_eposta.dart';
@@ -11,12 +13,59 @@ import 'sosyal_oauth.dart';
 
 // Kullanıcı hesabını ve tüm ilişkili verileri siler
 class HesapSilServis {
+  static const _kalanOnEk = 'hesap_sil_kalan_';
+  static const _adimSirasi = [
+    'profil',
+    'begeni',
+    'yorum',
+    'gonderi',
+    'sohbet',
+    'takip',
+    'engel',
+    'takipOdul',
+    'takipIstegi',
+    'bildirim',
+    'rapor',
+    'destek',
+    'rety',
+    'alt',
+  ];
+
+  static List<String>? _hatalar;
+  static final Set<String> _temizlikSuruyor = {};
+  static bool _profilBelgesiDuruyor = false;
+
+  static void _hataEkle(String ad) {
+    final liste = _hatalar;
+    if (liste != null && !liste.contains(ad)) liste.add(ad);
+  }
+
+  static void _hataYaz(String ad, Object hata, StackTrace st) {
+    debugPrint('hesap silme ($ad) başarısız: $hata\n$st');
+    if (kIsWeb) return;
+    try {
+      FirebaseCrashlytics.instance.recordError(
+        hata,
+        st,
+        reason: 'hesap silme: $ad',
+        fatal: false,
+      );
+    } catch (rapor) {
+      debugPrint('Hesap silme raporu yazılamadı: $rapor');
+    }
+  }
+
   // İlişkili kayıt hatası tüm silmeyi durdurmasın; profil/Auth silinmeli.
-  static Future<void> _guvenliCalistir(Future<void> Function() islem) async {
+  // Başarısız adın adı [_hatalar] listesine yazılır; sonraki açılışta tekrar denenir.
+  static Future<void> _guvenliCalistir(
+    String ad,
+    Future<void> Function() islem,
+  ) async {
     try {
       await islem();
     } catch (e, st) {
-      debugPrint('hesap silme adımı atlandı: $e\n$st');
+      _hataEkle(ad);
+      _hataYaz(ad, e, st);
     }
   }
 
@@ -61,7 +110,7 @@ class HesapSilServis {
   ) async {
     final likedPosts = await userRef.collection("likedPosts").get();
     for (final liked in likedPosts.docs) {
-      await _guvenliCalistir(() async {
+      await _guvenliCalistir('begeni', () async {
         final postId = liked.id;
         final postRef = firestore.collection("posts").doc(postId);
         final likeRef = postRef.collection("likes").doc(uid);
@@ -118,12 +167,15 @@ class HesapSilServis {
 
       for (final yorum in yorumlar.docs) {
         await _guvenliCalistir(
+          'yorum',
           () => _tekYorumuSil(firestore, yorum.reference),
         );
       }
-    } catch (_) {
+    } catch (e, st) {
       // Index yoksa başkalarının gönderilerindeki yorumlar orphan kalabilir;
       // kendi gönderilerindeki yorumlar _gonderilerimiSil ile silinir.
+      _hataEkle('yorum');
+      _hataYaz('yorum', e, st);
     }
   }
 
@@ -144,7 +196,8 @@ class HesapSilServis {
     }
   }
 
-  // DM sohbetlerini ve mesajları siler
+  // Sohbet karşı tarafta kalır. Yalnız kendi mesajları silinir; sohbet
+  // bu kullanıcı için gizlenir (hiddenBy). Karşı tarafın mesajı silinmez.
   static Future<void> _sohbetleriSil(
     FirebaseFirestore firestore,
     String uid,
@@ -155,8 +208,42 @@ class HesapSilServis {
         .get();
 
     for (final sohbet in sohbetler.docs) {
-      await _altKoleksiyonuSil(sohbet.reference.collection("messages"));
-      await sohbet.reference.delete();
+      await _kendiMesajlariniSil(sohbet.reference.collection("messages"), uid);
+      await _guvenliCalistir('sohbet', () async {
+        final veri = sohbet.data();
+        final raw = veri["hiddenBy"];
+        final hidden = raw is Map
+            ? Map<String, dynamic>.from(raw)
+            : <String, dynamic>{};
+        hidden[uid] = FieldValue.serverTimestamp();
+        await sohbet.reference.update({"hiddenBy": hidden});
+      });
+    }
+  }
+
+  static Future<void> _kendiMesajlariniSil(
+    CollectionReference<Map<String, dynamic>> mesajlar,
+    String uid,
+  ) async {
+    Query<Map<String, dynamic>> sorgu =
+        mesajlar.orderBy(FieldPath.documentId).limit(400);
+    while (true) {
+      final snap = await sorgu.get();
+      if (snap.docs.isEmpty) return;
+
+      var batch = FirebaseFirestore.instance.batch();
+      var sayac = 0;
+      for (final doc in snap.docs) {
+        if ((doc.data()["senderUid"] ?? "") != uid) continue;
+        batch.delete(doc.reference);
+        sayac++;
+      }
+      if (sayac > 0) await batch.commit();
+      if (snap.docs.length < 400) return;
+      sorgu = mesajlar
+          .orderBy(FieldPath.documentId)
+          .limit(400)
+          .startAfterDocument(snap.docs.last);
     }
   }
 
@@ -168,7 +255,7 @@ class HesapSilServis {
   ) async {
     final followers = await userRef.collection("followers").get();
     for (final doc in followers.docs) {
-      await _guvenliCalistir(() async {
+      await _guvenliCalistir('takip', () async {
         await firestore
             .collection("users")
             .doc(doc.id)
@@ -181,7 +268,7 @@ class HesapSilServis {
 
     final following = await userRef.collection("following").get();
     for (final doc in following.docs) {
-      await _guvenliCalistir(() async {
+      await _guvenliCalistir('takip', () async {
         await firestore
             .collection("users")
             .doc(doc.id)
@@ -201,7 +288,7 @@ class HesapSilServis {
   ) async {
     final blocked = await userRef.collection("blocked").get();
     for (final doc in blocked.docs) {
-      await _guvenliCalistir(() async {
+      await _guvenliCalistir('engel', () async {
         await firestore
             .collection("users")
             .doc(doc.id)
@@ -214,7 +301,7 @@ class HesapSilServis {
 
     final blockedBy = await userRef.collection("blockedBy").get();
     for (final doc in blockedBy.docs) {
-      await _guvenliCalistir(() async {
+      await _guvenliCalistir('engel', () async {
         await firestore
             .collection("users")
             .doc(doc.id)
@@ -243,10 +330,12 @@ class HesapSilServis {
           .get();
 
       for (final doc in digerKayitlar.docs) {
-        await _guvenliCalistir(() => doc.reference.delete());
+        await _guvenliCalistir('takipOdul', () => doc.reference.delete());
       }
-    } catch (_) {
+    } catch (e, st) {
       // Index yoksa kendi alt koleksiyonu yeterli; diğerleri orphan kalabilir.
+      _hataEkle('takipOdul');
+      _hataYaz('takipOdul', e, st);
     }
   }
 
@@ -261,10 +350,11 @@ class HesapSilServis {
           .get();
 
       for (final doc in gidenIstekler.docs) {
-        await _guvenliCalistir(() => doc.reference.delete());
+        await _guvenliCalistir('takipIstegi', () => doc.reference.delete());
       }
-    } catch (_) {
-      // index yoksa atla
+    } catch (e, st) {
+      _hataEkle('takipIstegi');
+      _hataYaz('takipIstegi', e, st);
     }
   }
 
@@ -279,10 +369,11 @@ class HesapSilServis {
           .get();
 
       for (final doc in bildirimler.docs) {
-        await _guvenliCalistir(() => doc.reference.delete());
+        await _guvenliCalistir('bildirim', () => doc.reference.delete());
       }
-    } catch (_) {
-      // index yoksa atla
+    } catch (e, st) {
+      _hataEkle('bildirim');
+      _hataYaz('bildirim', e, st);
     }
   }
 
@@ -290,22 +381,28 @@ class HesapSilServis {
     FirebaseFirestore firestore,
     String uid,
   ) async {
-    Future<void> alanaGoreSil(String alan) async {
-      try {
-        final raporlar = await firestore
-            .collection("reports")
-            .where(alan, isEqualTo: uid)
-            .get();
-        for (final doc in raporlar.docs) {
-          await _guvenliCalistir(() => doc.reference.delete());
+    try {
+      final raporlar = await firestore
+          .collection("reports")
+          .where("reporterUid", isEqualTo: uid)
+          .get();
+      for (final doc in raporlar.docs) {
+        try {
+          await doc.reference.delete();
+        } on FirebaseException catch (e, st) {
+          // Kapanmış şikayet yalnız moderatör silebilir; tekrar denemek boşuna.
+          if (e.code == 'permission-denied') {
+            _hataYaz('rapor-kapanmis', e, st);
+          } else {
+            _hataEkle('rapor');
+            _hataYaz('rapor', e, st);
+          }
         }
-      } catch (e) {
-        debugPrint('rapor silme ($alan) atlandı: $e');
       }
+    } catch (e, st) {
+      _hataEkle('rapor');
+      _hataYaz('rapor', e, st);
     }
-
-    await alanaGoreSil("reporterUid");
-    await alanaGoreSil("targetUid");
   }
 
   static Future<void> _retyBaglariniSil(
@@ -315,7 +412,7 @@ class HesapSilServis {
   ) async {
     final baglar = await userRef.collection("retyBaglari").get();
     for (final doc in baglar.docs) {
-      await _guvenliCalistir(() async {
+      await _guvenliCalistir('rety', () async {
         await firestore
             .collection("users")
             .doc(doc.id)
@@ -336,7 +433,7 @@ class HesapSilServis {
         .where("userId", isEqualTo: uid)
         .get();
     for (final doc in talepler.docs) {
-      await _guvenliCalistir(() => doc.reference.delete());
+      await _guvenliCalistir('destek', () => doc.reference.delete());
     }
   }
 
@@ -353,6 +450,7 @@ class HesapSilServis {
       "blockedBy",
       "followRewarded",
       "retyBaglari",
+      "begeniOdulleri",
     ];
 
     for (final ad in altKoleksiyonlar) {
@@ -367,25 +465,56 @@ class HesapSilServis {
     DocumentReference<Map<String, dynamic>> userRef,
     String uid,
   ) async {
+    _profilBelgesiDuruyor = false;
+    await _guvenliCalistir(
+      'profil',
+      () => KayitServis.profilOnbelleginiTemizle(uid),
+    );
     final userDoc = await userRef.get();
     final kullaniciAdiKucuk =
         userDoc.data()?["kullaniciAdiKucuk"]?.toString() ?? "";
     if (kullaniciAdiKucuk.isNotEmpty) {
       await _guvenliCalistir(
+        'profil',
         () => _varsaSil(firestore.collection("usernames").doc(kullaniciAdiKucuk)),
       );
       await _guvenliCalistir(
+        'profil',
         () => _varsaSil(
           firestore.collection("usernameHolds").doc(kullaniciAdiKucuk),
         ),
       );
     }
     await _guvenliCalistir(
+      'profil',
       () => _varsaSil(firestore.collection("pendingProfiles").doc(uid)),
     );
+    // loginEmail okunamaz; silmek için önce get gerekmez.
+    await _guvenliCalistir(
+      'profil',
+      () => userRef.collection("private").doc("loginEmail").delete(),
+    );
+    await _guvenliCalistir(
+      'profil',
+      () => _varsaSil(userRef.collection("private").doc("account")),
+    );
     if (userDoc.exists) {
-      await userRef.delete();
+      try {
+        await userRef.delete();
+      } catch (e, st) {
+        _profilBelgesiDuruyor = true;
+        _hataEkle('profil');
+        _hataYaz('profil', e, st);
+      }
     }
+    // PIN belgesi okunamaz; varlığına bakmadan silinir. Kullanıcı belgesi
+    // duruyorsa kural reddeder (çocuk süreyi silemesin).
+    await _guvenliCalistir('profil', () async {
+      final ozel = userRef.collection('private');
+      await ozel.doc('ebeveyn').delete();
+      await ozel.doc('ebeveynPin').delete();
+      await ozel.doc('ebeveynDeneme').delete();
+    });
   }
 
   static const silmeNedenleri = [
@@ -462,29 +591,26 @@ class HesapSilServis {
     final firestore = FirebaseFirestore.instance;
     final userRef = firestore.collection("users").doc(uid);
 
-    // Profil belgesi önce silinsin; aksi halde keşfet/liderlikte hayalet kalır.
-    await _profilKimliginiSil(firestore, userRef, uid);
-    await _guvenliCalistir(() => KayitServis.profilOnbelleginiTemizle(uid));
+    final hatalar = <String>[];
+    _hatalar = hatalar;
+    try {
+      await _adimlariCalistir(firestore, userRef, uid, _adimSirasi);
+      if (hatalar.isNotEmpty) {
+        final kalan = List<String>.from(hatalar);
+        final ikinci = <String>[];
+        _hatalar = ikinci;
+        await _adimlariCalistir(firestore, userRef, uid, kalan);
+        await _kalanYaz(uid, ikinci);
+      } else {
+        await _kalanYaz(uid, const []);
+      }
+    } finally {
+      _hatalar = null;
+    }
 
-    await _guvenliCalistir(() => _begeniVerileriniSil(firestore, userRef, uid));
-    await _guvenliCalistir(() => _yorumlariSil(firestore, uid));
-    await _guvenliCalistir(() => _gonderilerimiSil(firestore, uid));
-    await _guvenliCalistir(() => _sohbetleriSil(firestore, uid));
-    await _guvenliCalistir(
-      () => _takipBaglantilariniSil(firestore, userRef, uid),
-    );
-    await _guvenliCalistir(
-      () => _engellemeleriTemizle(firestore, userRef, uid),
-    );
-    await _guvenliCalistir(
-      () => _followRewardedTemizle(firestore, userRef, uid),
-    );
-    await _guvenliCalistir(() => _gidenTakipIstekleriniSil(firestore, uid));
-    await _guvenliCalistir(() => _gonderdigimBildirimleriSil(firestore, uid));
-    await _guvenliCalistir(() => _raporlariSil(firestore, uid));
-    await _guvenliCalistir(() => _destekTalepleriniSil(firestore, uid));
-    await _guvenliCalistir(() => _retyBaglariniSil(firestore, userRef, uid));
-    await _guvenliCalistir(() => _kullaniciAltKoleksiyonlariniSil(userRef));
+    if (_profilBelgesiDuruyor) {
+      throw Exception('Profil silinemedi. Hesap Auth üzerinde duruyor.');
+    }
 
     try {
       await guncel.delete();
@@ -508,5 +634,97 @@ class HesapSilServis {
     }
 
     await GoogleGirisServis.googleOturumunuKapat();
+  }
+
+  /// Silme yarıda kaldıysa (Auth hâlâ duruyorsa) bir sonraki oturumda sürer.
+  static Future<void> kalanTemizligiDene(String uid) async {
+    if (uid.isEmpty || !_temizlikSuruyor.add(uid)) return;
+    final hatalar = <String>[];
+    _hatalar = hatalar;
+    try {
+      final kalan = await _kalanOku(uid);
+      if (kalan.isEmpty) return;
+      final firestore = FirebaseFirestore.instance;
+      final userRef = firestore.collection('users').doc(uid);
+      await _adimlariCalistir(firestore, userRef, uid, kalan);
+      await _kalanYaz(uid, hatalar);
+    } finally {
+      _hatalar = null;
+      _temizlikSuruyor.remove(uid);
+    }
+  }
+
+  static Future<void> _adimlariCalistir(
+    FirebaseFirestore firestore,
+    DocumentReference<Map<String, dynamic>> userRef,
+    String uid,
+    List<String> adimlar,
+  ) async {
+    for (final ad in _adimSirasi) {
+      if (!adimlar.contains(ad)) continue;
+      await _guvenliCalistir(ad, () async {
+        switch (ad) {
+          case 'profil':
+            await _profilKimliginiSil(firestore, userRef, uid);
+            break;
+          case 'begeni':
+            await _begeniVerileriniSil(firestore, userRef, uid);
+            break;
+          case 'yorum':
+            await _yorumlariSil(firestore, uid);
+            break;
+          case 'gonderi':
+            await _gonderilerimiSil(firestore, uid);
+            break;
+          case 'sohbet':
+            await _sohbetleriSil(firestore, uid);
+            break;
+          case 'takip':
+            await _takipBaglantilariniSil(firestore, userRef, uid);
+            break;
+          case 'engel':
+            await _engellemeleriTemizle(firestore, userRef, uid);
+            break;
+          case 'takipOdul':
+            await _followRewardedTemizle(firestore, userRef, uid);
+            break;
+          case 'takipIstegi':
+            await _gidenTakipIstekleriniSil(firestore, uid);
+            break;
+          case 'bildirim':
+            await _gonderdigimBildirimleriSil(firestore, uid);
+            break;
+          case 'rapor':
+            await _raporlariSil(firestore, uid);
+            break;
+          case 'destek':
+            await _destekTalepleriniSil(firestore, uid);
+            break;
+          case 'rety':
+            await _retyBaglariniSil(firestore, userRef, uid);
+            break;
+          case 'alt':
+            await _kullaniciAltKoleksiyonlariniSil(userRef);
+            break;
+          default:
+            break;
+        }
+      });
+    }
+  }
+
+  static Future<List<String>> _kalanOku(String uid) async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getStringList('$_kalanOnEk$uid') ?? const [];
+  }
+
+  static Future<void> _kalanYaz(String uid, List<String> adimlar) async {
+    final prefs = await SharedPreferences.getInstance();
+    final anahtar = '$_kalanOnEk$uid';
+    if (adimlar.isEmpty) {
+      await prefs.remove(anahtar);
+      return;
+    }
+    await prefs.setStringList(anahtar, adimlar);
   }
 }

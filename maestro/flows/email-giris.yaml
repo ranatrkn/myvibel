@@ -6,7 +6,7 @@ appId: com.myvibel.app
 - extendedWaitUntil:
     visible: "Giriş Yap"
     timeout: 25000
-- tapOn: "E-posta veya kullanıcı adı"
+- tapOn: "E-posta"
 - eraseText
 - inputText: ${EMAIL}
 - tapOn: "Şifre"

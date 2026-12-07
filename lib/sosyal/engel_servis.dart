@@ -118,20 +118,9 @@ class EngelServis {
         eskiSnap = await tx.get(eskiRef);
       }
 
-      final authEmail =
-          FirebaseAuth.instance.currentUser?.email?.trim().toLowerCase() ?? '';
-      final eskiEmail = eskiSnap?.data()?['email']?.toString().trim() ?? '';
-      final email = authEmail.isNotEmpty
-          ? authEmail
-          : (eskiEmail.contains('@') ? eskiEmail.toLowerCase() : '');
-      if (email.isEmpty || !email.contains('@')) {
-        throw "Kullanıcı adı güncellenemedi. E-posta bilgisi eksik; yeniden giriş yap.";
-      }
-
       tx.set(yeniRef, {
         "uid": uid,
         "kullaniciAdi": yeniKullaniciAdi,
-        "email": email,
         "createdAt": FieldValue.serverTimestamp(),
       });
 

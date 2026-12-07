@@ -3,6 +3,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:flutter/foundation.dart';
 import 'package:myvibel/maskot_bakim_sozleri.dart';
 import 'package:myvibel/maskot_bildirim_servis.dart';
@@ -294,7 +295,32 @@ class MascotServis {
       }
       return true;
     }
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final key in a.keys) {
+        if (!b.containsKey(key) || !_robotDegerAyni(a[key], b[key])) {
+          return false;
+        }
+      }
+      return true;
+    }
     return a == b;
+  }
+
+  /// Konsola yığın izi yazar. Mobil sürümde Crashlytics'e de düşer (ölümcül değil).
+  static void _maskotHatasiYaz(String baslik, Object hata, StackTrace st) {
+    debugPrint('$baslik: $hata\n$st');
+    if (kIsWeb) return;
+    try {
+      FirebaseCrashlytics.instance.recordError(
+        hata,
+        st,
+        reason: baslik,
+        fatal: false,
+      );
+    } catch (rapor) {
+      debugPrint('Maskot hata raporu yazılamadı: $rapor');
+    }
   }
 
   /// Tam robot map yazmak web/mobilde fazla alanı "değişmiş" gösterip
@@ -308,6 +334,9 @@ class MascotServis {
       'seviye',
       'etkilesimPuani',
       'kazanilanSeviyeOdulleri',
+      'alinanVilSeviyeleri',
+      'vilHediyeBaslangicSeviyesi',
+      'sonBakim',
       'tokluk',
       'enerji',
       'mutluluk',
@@ -889,36 +918,108 @@ class MascotServis {
     return 100;
   }
 
-  /// Bu seviyeye daha önce vil yazılmadıysa bir kez yazar. 0 ise hediye yoktu
-  /// ya da yazım olmadı.
-  static Future<int> seviyeHediyesiniVer(String uid, int seviye) async {
+  /// Sunucuda [hedef] seviyesine kadar ödenmemiş hediye anahtarları.
+  /// Sunucu henüz [hedef] seviyesinde değilse null (yerel "görüldü" ilerletilmez).
+  static Future<List<int>?> alinmamisHediyeSeviyeleri(
+    String uid,
+    int hedef,
+  ) async {
+    if (!enabled || uid.isEmpty || hedef < toklukAcilisSeviyesi) {
+      return const [];
+    }
+    final snap = await _db.collection('users').doc(uid).get();
+    final ham = snap.data()?['robot'];
+    if (ham is! Map) return null;
+    final mevcut = _int(ham['seviye'], 1);
+    if (mevcut < hedef) return null;
+    final hamAlinan = ham['alinanVilSeviyeleri'];
+    if (!ham.containsKey('vilHediyeBaslangicSeviyesi')) return const [];
+    final taban = _int(ham['vilHediyeBaslangicSeviyesi'], mevcut);
+    final alinan = hamAlinan is Map ? hamAlinan : const <String, dynamic>{};
+    final eksik = <int>[];
+    for (var s = toklukAcilisSeviyesi; s <= hedef; s++) {
+      if (s <= taban) continue;
+      if (vilOdulu(s) == 0) continue;
+      if (alinan['$s'] == true) continue;
+      eksik.add(s);
+    }
+    return eksik;
+  }
+
+  /// Hesapta taban yoksa bir kez, tam olarak o anki seviyeye yazar.
+  /// [ilkKez] true ise bu çağrı tabanı bastı; geçmiş seviyeler ödenmez.
+  /// [robotAnlik] zaten tabanı taşıyorsa işlem açılmaz (her snapshot'ta okuma yok).
+  static Future<({int taban, bool ilkKez})> vilHediyeTabaniniSagla(
+    String uid, {
+    Map<String, dynamic>? robotAnlik,
+  }) async {
+    if (!enabled || uid.isEmpty) return (taban: 0, ilkKez: false);
+    if (robotAnlik != null &&
+        robotAnlik.containsKey('vilHediyeBaslangicSeviyesi')) {
+      return (
+        taban: _int(
+          robotAnlik['vilHediyeBaslangicSeviyesi'],
+          _int(robotAnlik['seviye'], 1),
+        ),
+        ilkKez: false,
+      );
+    }
+    final ref = _db.collection('users').doc(uid);
+    return _db.runTransaction<({int taban, bool ilkKez})>((tx) async {
+      final snap = await tx.get(ref);
+      final ham = snap.data()?['robot'];
+      if (ham is! Map) return (taban: 0, ilkKez: false);
+      final mevcut = _int(ham['seviye'], 1);
+      if (ham.containsKey('vilHediyeBaslangicSeviyesi')) {
+        return (
+          taban: _int(ham['vilHediyeBaslangicSeviyesi'], mevcut),
+          ilkKez: false,
+        );
+      }
+      tx.update(ref, {'robot.vilHediyeBaslangicSeviyesi': mevcut});
+      return (taban: mevcut, ilkKez: true);
+    });
+  }
+
+  /// [seviye] hediyesi yoksa bir kez yazar. Seviye, robottaki seviyeden büyük
+  /// olamaz; küçükse (kaçan seviye) kural `vilHediyeSeviyesi` ile anahtarı bağlar.
+  /// Dönüş: yazılan vil, 0 = hediye yok ya da zaten alınmış, null = sunucu bu
+  /// seviyeye henüz ulaşmamış. Ağ ve kural hataları fırlatılır.
+  static Future<int?> seviyeHediyesiniVer(String uid, int seviye) async {
     final odul = vilOdulu(seviye);
     if (!enabled || uid.isEmpty || odul == 0) return 0;
     final ref = _db.collection('users').doc(uid);
-    try {
-      return await _db.runTransaction((tx) async {
-        final snap = await tx.get(ref);
-        final ham = snap.data()?['robot'];
-        if (ham is! Map) return 0;
-        final robot = Map<String, dynamic>.from(ham);
-        if (_int(robot['seviye'], 1) != seviye) return 0;
-        final hamAlinan = robot['alinanVilSeviyeleri'];
-        final alinan = hamAlinan is Map
-            ? Map<String, dynamic>.from(hamAlinan)
-            : <String, dynamic>{};
-        final anahtar = '$seviye';
-        if (alinan[anahtar] == true) return 0;
-        alinan[anahtar] = true;
-        tx.update(ref, {
-          'robot.etkilesimPuani': _int(robot['etkilesimPuani'], 0) + odul,
-          'robot.alinanVilSeviyeleri': alinan,
-        });
-        return odul;
-      });
-    } catch (e) {
-      debugPrint('Seviye hediyesi yazılamadı: $e');
-      return 0;
-    }
+    return _db.runTransaction<int?>((tx) async {
+      final snap = await tx.get(ref);
+      final ham = snap.data()?['robot'];
+      if (ham is! Map) return null;
+      final robot = Map<String, dynamic>.from(ham);
+      final mevcut = _int(robot['seviye'], 1);
+      if (mevcut < seviye) return null;
+      if (robot.containsKey('vilHediyeBaslangicSeviyesi')) {
+        if (seviye <= _int(robot['vilHediyeBaslangicSeviyesi'], mevcut)) {
+          return 0;
+        }
+      } else if (seviye != mevcut) {
+        return 0;
+      }
+      final hamAlinan = robot['alinanVilSeviyeleri'];
+      final alinan = hamAlinan is Map
+          ? Map<String, dynamic>.from(hamAlinan)
+          : <String, dynamic>{};
+      final anahtar = '$seviye';
+      if (alinan[anahtar] == true) return 0;
+      alinan[anahtar] = true;
+      final yaz = <String, dynamic>{
+        'robot.etkilesimPuani': _int(robot['etkilesimPuani'], 0) + odul,
+        'robot.alinanVilSeviyeleri': alinan,
+      };
+      if (seviye != mevcut) {
+        yaz['robot.vilHediyeSeviyesi'] = seviye;
+      }
+      tx.update(ref, yaz);
+      return odul;
+    });
   }
 
   /// Yeni bir özelliğin açıldığı ve kutlama gösterilen seviyeler.
@@ -1365,6 +1466,7 @@ class MascotServis {
       ..['uykuBaslangicEnerji'] = 0
       ..['kazanilanSeviyeOdulleri'] = <int>[]
       ..['alinanVilSeviyeleri'] = <String, dynamic>{}
+      ..['vilHediyeBaslangicSeviyesi'] = 1
       ..['sonToklukPozitifMs'] = simdiMs
       ..['sonUygulamaMs'] = simdiMs
       ..['sonEtkilesimMs'] = simdiMs
@@ -1434,8 +1536,8 @@ class MascotServis {
           mesajlar: mesajlar,
         );
       });
-    } catch (e) {
-      debugPrint('Maskot senkronizasyon hatası: $e');
+    } catch (e, st) {
+      _maskotHatasiYaz('Maskot senkronizasyon', e, st);
       return null;
     }
   }
@@ -1485,8 +1587,8 @@ class MascotServis {
         tx.update(ref, yaz);
         _bakimBildirimleriniYenile(robot);
       });
-    } catch (e) {
-      debugPrint('Maskot dakika senkron hatası: $e');
+    } catch (e, st) {
+      _maskotHatasiYaz('Maskot dakika senkron', e, st);
     }
   }
 
@@ -1524,64 +1626,84 @@ class MascotServis {
   static Future<String> uyandir(String uid) async {
     if (!enabled) return 'Vibel sistemi şu an kapalı.';
     final ref = _db.collection('users').doc(uid);
-    return _db.runTransaction((tx) async {
-      final snap = await tx.get(ref);
-      final robot = _robotHaritasi(snap.data()?['robot']);
-      final seviye = _int(robot['seviye'], 1);
-      if (!odaAcik(seviye)) {
-        throw 'Vibel odası 6. seviyede açılır.';
-      }
-      final simdi = _simdiMs();
-      _zamanGuncelle(robot, simdi, etkilesimKaydedildi: true);
-
-      if (_int(robot['uykuBitisMs'], 0) <= simdi) {
-        throw '${robot['isim'] ?? 'Vibel'} zaten uyanık.';
-      }
-
-      if (uyuSistemiAcik(seviye)) {
-        final enerji = _int(robot['enerji'], 50);
-        if (enerji <= uyuErkenUyandirmaMinEnerji) {
-          throw '${robot['isim'] ?? 'Vibel'} çok yorgun, biraz daha dinlenmeli.';
+    try {
+      return await _db.runTransaction((tx) async {
+        final snap = await tx.get(ref);
+        final robot = _robotHaritasi(snap.data()?['robot']);
+        final onceki = Map<String, dynamic>.from(robot);
+        final seviye = _int(robot['seviye'], 1);
+        if (!odaAcik(seviye)) {
+          throw 'Vibel odası 6. seviyede açılır.';
         }
-      }
+        final simdi = _simdiMs();
+        _zamanGuncelle(robot, simdi, etkilesimKaydedildi: true);
 
-      _robotUyandir(robot);
-      tx.update(ref, {'robot': robot});
-      _bakimBildirimleriniYenile(robot);
-      return '${robot['isim'] ?? 'Vibel'} uyandı!';
-    });
+        if (_int(robot['uykuBitisMs'], 0) <= simdi) {
+          throw '${robot['isim'] ?? 'Vibel'} zaten uyanık.';
+        }
+
+        if (uyuSistemiAcik(seviye)) {
+          final enerji = _int(robot['enerji'], 50);
+          if (enerji <= uyuErkenUyandirmaMinEnerji) {
+            throw '${robot['isim'] ?? 'Vibel'} çok yorgun, biraz daha dinlenmeli.';
+          }
+        }
+
+        _robotUyandir(robot);
+        final yaz = _robotNoktaliFark(onceki, robot);
+        if (yaz.isNotEmpty) tx.update(ref, yaz);
+        _bakimBildirimleriniYenile(robot);
+        return '${robot['isim'] ?? 'Vibel'} uyandı!';
+      });
+    } on FirebaseException catch (e, st) {
+      _maskotHatasiYaz('Vibel uyandırma', e, st);
+      rethrow;
+    } catch (e, st) {
+      if (e is! String) _maskotHatasiYaz('Vibel uyandırma', e, st);
+      rethrow;
+    }
   }
 
   // Maskotu uyutmaya başlatır
   static Future<String> uyuYap(String uid) async {
     if (!enabled) return 'Vibel sistemi şu an kapalı.';
     final ref = _db.collection('users').doc(uid);
-    return _db.runTransaction((tx) async {
-      final snap = await tx.get(ref);
-      final robot = _robotHaritasi(snap.data()?['robot']);
-      if (!uyuSistemiAcik(_int(robot['seviye'], 1))) {
-        throw 'Uyku $enerjiAcilisSeviyesi. seviyede açılır.';
-      }
-      final simdi = _simdiMs();
-      _zamanGuncelle(robot, simdi, etkilesimKaydedildi: true);
+    try {
+      return await _db.runTransaction((tx) async {
+        final snap = await tx.get(ref);
+        final robot = _robotHaritasi(snap.data()?['robot']);
+        final onceki = Map<String, dynamic>.from(robot);
+        if (!uyuSistemiAcik(_int(robot['seviye'], 1))) {
+          throw 'Uyku $enerjiAcilisSeviyesi. seviyede açılır.';
+        }
+        final simdi = _simdiMs();
+        _zamanGuncelle(robot, simdi, etkilesimKaydedildi: true);
 
-      final enerji = _int(robot['enerji'], 70);
-      if (enerji > uyuMaxEnerji) {
-        throw '${robot['isim'] ?? 'Vibel'} henüz uykulu değil. Yorulunca uyutabilirsin.';
-      }
-      if (_int(robot['uykuBitisMs'], 0) > simdi) {
-        throw '${robot['isim'] ?? 'Vibel'} zaten uyuyor.';
-      }
+        final enerji = _int(robot['enerji'], 70);
+        if (enerji > uyuMaxEnerji) {
+          throw '${robot['isim'] ?? 'Vibel'} henüz uykulu değil. Yorulunca uyutabilirsin.';
+        }
+        if (_int(robot['uykuBitisMs'], 0) > simdi) {
+          throw '${robot['isim'] ?? 'Vibel'} zaten uyuyor.';
+        }
 
-      robot['uykuBaslangicEnerji'] = enerji;
-      robot['uykuBaslangicMs'] = simdi;
-      final uykuMs = _uykuSuresiMs(enerji);
-      robot['uykuBitisMs'] = simdi + uykuMs;
+        robot['uykuBaslangicEnerji'] = enerji;
+        robot['uykuBaslangicMs'] = simdi;
+        final uykuMs = _uykuSuresiMs(enerji);
+        robot['uykuBitisMs'] = simdi + uykuMs;
 
-      tx.update(ref, {'robot': robot});
-      _bakimBildirimleriniYenile(robot);
-      return '${robot['isim'] ?? 'Vibel'} uyumaya başladı. Enerjisi dolunca uyanacak.';
-    });
+        final yaz = _robotNoktaliFark(onceki, robot);
+        if (yaz.isNotEmpty) tx.update(ref, yaz);
+        _bakimBildirimleriniYenile(robot);
+        return '${robot['isim'] ?? 'Vibel'} uyumaya başladı. Enerjisi dolunca uyanacak.';
+      });
+    } on FirebaseException catch (e, st) {
+      _maskotHatasiYaz('Vibel uyutma', e, st);
+      rethrow;
+    } catch (e, st) {
+      if (e is! String) _maskotHatasiYaz('Vibel uyutma', e, st);
+      rethrow;
+    }
   }
 
   // Sosyal aksiyon: 11+ paylasim enerji dusurur; 21+ mutluluk artirir.
@@ -1717,11 +1839,11 @@ class MascotServis {
       await ref.update(sonuc.yaz);
       _bakimBildirimleriniYenile(sonuc.robot);
       return sonuc.mesaj;
-    } on FirebaseException catch (e) {
-      debugPrint('Yemek FirebaseException code=${e.code} message=${e.message}');
-      throw 'Yemek kaydı reddedildi (${e.code}).';
-    } catch (e) {
-      debugPrint('Yemek beklenmeyen hata: $e');
+    } on FirebaseException catch (e, st) {
+      _maskotHatasiYaz('Yemek kaydı', e, st);
+      rethrow;
+    } catch (e, st) {
+      if (e is! String) _maskotHatasiYaz('Yemek kaydı', e, st);
       rethrow;
     }
   }
@@ -1789,6 +1911,19 @@ class MascotServis {
   }) =>
       karsilikliTakipVarMi(uid1: uid1, uid2: uid2);
 
+  /// Ekrandaki tokluk (_hesaplananTokluk) 0 ve 72 saat dolmuşsa yumurta.
+  /// Saat alanı yoksa _zamanGuncelle saati şimdi başlatır; henüz ölüm yok.
+  static bool _acliktanYumurtaOlduMu(
+    Map<String, dynamic> robot,
+    int simdiMs,
+  ) {
+    if (!toklukAktif(_int(robot['seviye'], 1))) return false;
+    if (_hesaplananTokluk(robot, simdiMs) > 0) return false;
+    if (!robot.containsKey('sonToklukPozitifMs')) return false;
+    final sonPozitif = _int(robot['sonToklukPozitifMs'], simdiMs);
+    return simdiMs - sonPozitif >= aclikOlumSureMs;
+  }
+
   /// Karşılıklı takipteki arkadaş, vil harcayarak hedef maskotu doyurur.
   static Future<String> arkadasYemekVer(String hedefUid) async {
     if (!enabled) return 'Vibel sistemi şu an kapalı.';
@@ -1827,19 +1962,15 @@ class MascotServis {
       }
 
       final simdiMs = _simdiMs();
+      final gorunenTokluk = _hesaplananTokluk(hedefRobot, simdiMs);
+      if (_acliktanYumurtaOlduMu(hedefRobot, simdiMs)) {
+        throw 'Bu Vibel açlıktan yumurtaya döndü. Artık yemek verilemez.';
+      }
       if (_int(hedefRobot['uykuBitisMs'], 0) > simdiMs) {
         final isim = _isimOku(hedefRobot['isim']);
         throw '$isim uyuyor. Uyanınca yemek verebilirsin.';
       }
-
-      final oncekiTokluk = _int(hedefRobot['tokluk'], 80);
-      if (oncekiTokluk <= 0) {
-        final sonPozitif = _int(hedefRobot['sonToklukPozitifMs'], simdiMs);
-        if (simdiMs - sonPozitif >= aclikOlumSureMs) {
-          throw 'Bu Vibel açlıktan yumurtaya döndü. Artık yemek verilemez.';
-        }
-      }
-      if (oncekiTokluk >= 100) {
+      if (gorunenTokluk >= 100) {
         throw 'Tokluk zaten dolu.';
       }
 
@@ -1863,7 +1994,9 @@ class MascotServis {
       feederRobot['sonArkadasYemek'] = kayit;
 
       final hedefYaz = Map<String, dynamic>.from(hedefRobot);
-      hedefYaz['tokluk'] = _clampStat(oncekiTokluk + yemekToklukArtisi);
+      // Kayıtlı (bayat) tokluk değil, zamanla düşmüş görünen değer + 20.
+      // Kural bunu request.time ile aynı formülle sınırlar.
+      hedefYaz['tokluk'] = _clampStat(gorunenTokluk + yemekToklukArtisi);
       hedefYaz['mutluluk'] = _clampStat(_int(hedefRobot['mutluluk'], 65) + 3);
       hedefYaz['sonToklukPozitifMs'] = simdiMs;
       hedefYaz['sonToklukTickMs'] = simdiMs;

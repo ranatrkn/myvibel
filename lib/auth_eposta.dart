@@ -73,10 +73,11 @@ const String sifreSifirlamaDevamUrl =
 /// Şifre sıfırlama bağlantısı gönderir.
 Future<void> sifreSifirlamaMailiGonder(String email) async {
   final normalized = email.trim();
-  if (normalized.isEmpty) {
+  if (normalized.isEmpty || !normalized.contains('@')) {
     throw FirebaseAuthException(
       code: 'invalid-email',
-      message: 'E-posta adresi gir.',
+      message:
+          'Giriş artık e-posta ile yapılıyor. Kullanıcı adın değil, kayıt olduğun e-posta adresini yaz.',
     );
   }
 
@@ -191,6 +192,8 @@ String epostaDegistirmeHataMesaji(FirebaseAuthException e) {
 String sifreSifirlamaHataMesaji(FirebaseAuthException e) {
   switch (e.code) {
     case 'invalid-email':
+      final ozel = e.message?.trim() ?? '';
+      if (ozel.contains('@') || ozel.contains('e-posta')) return ozel;
       return 'Geçerli bir e-posta adresi gir.';
     case 'user-not-found':
       return 'Bu e-posta ile kayıtlı kullanıcı bulunamadı.';

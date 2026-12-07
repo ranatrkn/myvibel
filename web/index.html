@@ -33,6 +33,14 @@
   <meta property="og:url" content="https://myvibel.com/app/">
   <meta property="og:title" content="MyVibel">
   <meta property="og:description" content="Paylaş, Bağ kur, Vibel ile büyü.">
+  <meta property="og:image" content="https://myvibel.com/og.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="MyVibel">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="MyVibel">
+  <meta name="twitter:description" content="Paylaş, Bağ kur, Vibel ile büyü.">
+  <meta name="twitter:image" content="https://myvibel.com/og.png">
 
   <!-- iOS meta tags & icons -->
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -79,10 +87,6 @@
     @keyframes don { to { transform: rotate(360deg); } }
   </style>
 
-  <script>
-    // The value below is injected by flutter build, do not touch.
-    const serviceWorkerVersion = null;
-  </script>
   <!-- This script adds the flutter initialization JS code -->
   <script src="flutter.js" defer></script>
 </head>
@@ -92,20 +96,60 @@
     <div>MyVibel yükleniyor…</div>
   </div>
   <script>
-    // Eski service worker / cache temizliği (eski web sürümü takılmasın)
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.getRegistrations().then(function(regs) {
-        for (var i = 0; i < regs.length; i++) {
-          regs[i].unregister();
-        }
+    // Flutter 3.19 derlemesi bu satırdaki null değerini sürümle değiştirir.
+    // Aynı betikte kalmalı: const betikler arasında paylaşılmaz.
+    const serviceWorkerVersion = null;
+    // Eski "her açılışta worker sil" davranışı bir kez bırakılır, sonra
+    // sürüm değişince worker güncellenir ve sayfa bir kez yenilenir.
+    var swBirKez = 'myvibel-sw-bir-kez-v2';
+    var swYenile = 'myvibel-sw-yenile';
+    // Worker fetch'i yalnız RESOURCES anahtarına cevap verir. Deploy sonrası
+    // anahtarlar main.dart.js / assets/... iken gerçek dosya /app/v/<sürüm>/
+    // altındadır; istek anahtarı (app/v/...) listede yoktur, worker onu önbellekten
+    // vermez. CORE addAll eksik /app/main.dart.js için rewrite HTML'i cache'e
+    // yazabilir; o kayıt da anahtar uymadığı için sayfaya dönmez.
+    // Hız ve tazelik: /app/index.html önbelleksiz, /app/v/** immutable.
+    // Ayrıntı: docs/web-onbellek.md
+    function swKaydet() {
+      if (!serviceWorkerVersion || !('serviceWorker' in navigator)) return;
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (sessionStorage.getItem(swYenile) === String(serviceWorkerVersion)) return;
+        sessionStorage.setItem(swYenile, String(serviceWorkerVersion));
+        location.reload();
       });
-      if (window.caches && caches.keys) {
-        caches.keys().then(function(keys) {
-          for (var i = 0; i < keys.length; i++) {
-            caches.delete(keys[i]);
-          }
-        });
+      navigator.serviceWorker.register(
+        'flutter_service_worker.js?v=' + encodeURIComponent(serviceWorkerVersion)
+      ).catch(function (err) {
+        console.warn('service worker', err);
+      });
+    }
+    function swEskiTemizle(bitti) {
+      if (!('serviceWorker' in navigator) || localStorage.getItem(swBirKez)) {
+        bitti();
+        return;
       }
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        var vardi = regs.length > 0;
+        return Promise.all(regs.map(function (reg) { return reg.unregister(); }))
+          .then(function () { return vardi; });
+      }).then(function (vardi) {
+        if (!(window.caches && caches.keys)) return vardi;
+        return caches.keys().then(function (keys) {
+          return Promise.all(keys.map(function (key) { return caches.delete(key); }))
+            .then(function () { return vardi || keys.length > 0; });
+        });
+      }).then(function (temizlendi) {
+        localStorage.setItem(swBirKez, '1');
+        if (temizlendi) {
+          sessionStorage.setItem(swYenile, 'temizlik');
+          location.reload();
+          return;
+        }
+        bitti();
+      }).catch(function () {
+        localStorage.setItem(swBirKez, '1');
+        bitti();
+      });
     }
   </script>
   <script>
@@ -118,9 +162,10 @@
     // Flutter kendi ilk karesini çizince HTML yükleyici kalkar; iki yükleyici üst üste binmez.
     window.addEventListener('flutter-first-frame', yukleniyorGizle, { once: true });
     window.addEventListener('load', function(ev) {
-      // main.dart.js dosya adı sabit; query ile tarayıcı önbelleğini kır.
-      // deploy-web.ps1 bu satırı sürüm klasöründeki kalıcı önbellekli kopyayla değiştirir.
-      var entry = 'main.dart.js?v=' + encodeURIComponent(serviceWorkerVersion || String(Date.now()));
+      swEskiTemizle(function () {
+      swKaydet();
+      // deploy-web.ps1 bu satırı sürüm klasöründeki kalıcı adrese çevirir.
+      var entry = 'main.dart.js';
       // CanvasKit varsayılan olarak Google CDN'inden gelir (Hosting kotasından düşmez);
       // CDN'e ulaşılamazsa sayfa bir kez /app/canvaskit/ kopyasıyla yeniden açılır.
       var yerelMotor = /[?&]motor=yerel(&|$)/.test(location.search);
@@ -152,6 +197,7 @@
               '</div>';
           });
         }
+      });
       });
     });
   </script>

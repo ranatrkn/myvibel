@@ -3,17 +3,14 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'auth_eposta.dart';
-import 'error_messages.dart';
 import 'firebase_options.dart';
 import 'maskot_servis.dart';
 import 'rety_renk.dart';
-import 'sosyal/etiket_servis.dart';
 import 'yas_dogrulama.dart';
 import 'yasal_icerik.dart';
 
@@ -304,14 +301,10 @@ class KayitServis {
               Timestamp.fromDate(YasDogrulama.sadeceTarih(dogumTarihi)),
         'updatedAt': FieldValue.serverTimestamp(),
       });
-      tx.set(userRef.collection('private').doc('loginEmail'), {
-        'email': email.trim().toLowerCase(),
-      });
 
       tx.set(usernameRef, {
         'uid': uid,
         'kullaniciAdi': kullaniciAdi,
-        'email': email.trim().toLowerCase(),
         'createdAt': FieldValue.serverTimestamp(),
       });
 
@@ -355,251 +348,9 @@ class KayitServis {
         'email': FieldValue.delete(),
         'dogumTarihi': FieldValue.delete(),
       });
-
-      // Kullanıcı adı ile giriş için usernames belgesine e-posta yaz.
-      final kucuk = data['kullaniciAdiKucuk']?.toString().trim().toLowerCase() ?? '';
-      final emailStr = (email ??
-              privateData['email'] ??
-              _auth.currentUser?.email)
-          ?.toString()
-          .trim();
-      if (kucuk.length >= 3 && emailStr != null && emailStr.contains('@')) {
-        final emailNorm = emailStr.toLowerCase();
-        await _db.collection('usernames').doc(kucuk).set({
-          'email': emailNorm,
-        }, SetOptions(merge: true));
-        await userRef.collection('private').doc('loginEmail').set({
-          'email': emailNorm,
-        });
-      }
     } catch (e) {
       debugPrint('hassasProfiliAyir: $e');
     }
-  }
-
-  /// Auth e-postasını usernames belgesine yazar (eski hesaplar / kullanıcı adı girişi).
-  static Future<void> kullaniciAdiGirisEmailiniSenkronla(String uid) async {
-    if (uid.isEmpty) return;
-    final email = _auth.currentUser?.email?.trim().toLowerCase() ?? '';
-    if (email.isEmpty || !email.contains('@')) return;
-    try {
-      final snap = await _db.collection('users').doc(uid).get();
-      final kucuk = EtiketServis.etiketNormalize(
-        snap.data()?['kullaniciAdiKucuk']?.toString() ?? '',
-      ).replaceAll(RegExp(r'[^a-z0-9._]'), '');
-      if (kucuk.length < 3) return;
-      // Sadece email — rules update hasOnly ile uyumlu.
-      await _db.collection('usernames').doc(kucuk).set({
-        'email': email,
-      }, SetOptions(merge: true));
-      await _db
-          .collection('users')
-          .doc(uid)
-          .collection('private')
-          .doc('loginEmail')
-          .set({'email': email});
-    } catch (e) {
-      debugPrint('kullaniciAdiGirisEmailiniSenkronla: $e');
-    }
-  }
-
-  static String _girisKullaniciAdiNormalize(String ham) {
-    var kucuk = EtiketServis.etiketNormalize(ham.trim());
-    if (kucuk.startsWith('@')) kucuk = kucuk.substring(1);
-    kucuk = kucuk.replaceAll(RegExp(r'[^a-z0-9._]'), '');
-    return kucuk;
-  }
-
-  /// Giriş alanı: e-posta veya kullanıcı adı → Auth e-postası.
-  static Future<String> girisKimliginiCoz(String girdi) async {
-    final ham = girdi.trim();
-    if (ham.isEmpty) {
-      throw FirebaseAuthException(
-        code: 'invalid-email',
-        message: 'E-posta veya kullanıcı adı gir.',
-      );
-    }
-    if (ham.contains('@') && ham.indexOf('@') > 0) {
-      // Kullanıcı adı değil, gerçek e-posta (başta @ olan bahsetmeyi ayır).
-      return ham.toLowerCase();
-    }
-
-    final kucuk = _girisKullaniciAdiNormalize(ham);
-    if (kucuk.length < 3) {
-      throw FirebaseAuthException(
-        code: 'invalid-email',
-        message: 'Geçerli bir e-posta veya kullanıcı adı gir.',
-      );
-    }
-
-    try {
-      // Web'de Firestore SDK sık “offline” sanıyor; önce REST dene.
-      if (kIsWeb) {
-        try {
-          return await _kullaniciAdindanEmailRest(kucuk);
-        } catch (e) {
-          if (e is FirebaseAuthException) rethrow;
-          debugPrint('girisKimliginiCoz web REST ilk deneme: $e');
-        }
-      }
-      return await _kullaniciAdindanEmailCoz(kucuk);
-    } on FirebaseAuthException {
-      rethrow;
-    } on FirebaseException catch (e) {
-      // Web'de Firestore SDK bazen sahte "offline" verir; REST ile yedekle.
-      debugPrint('girisKimliginiCoz SDK: ${e.code} ${e.message}');
-      try {
-        return await _kullaniciAdindanEmailRest(kucuk);
-      } on FirebaseAuthException {
-        rethrow;
-      } catch (restHata) {
-        debugPrint('girisKimliginiCoz REST: $restHata');
-        throw FirebaseAuthException(
-          code: 'network-request-failed',
-          message: baglantiUyariMesaji(restHata),
-        );
-      }
-    } catch (e) {
-      debugPrint('girisKimliginiCoz: $e');
-      try {
-        return await _kullaniciAdindanEmailRest(kucuk);
-      } on FirebaseAuthException {
-        rethrow;
-      } catch (restHata) {
-        throw FirebaseAuthException(
-          code: 'network-request-failed',
-          message: baglantiUyariMesaji(restHata),
-        );
-      }
-    }
-  }
-
-  static Future<String> _kullaniciAdindanEmailCoz(String kucuk) async {
-    final doc = await _db
-        .collection('usernames')
-        .doc(kucuk)
-        .get()
-        .timeout(const Duration(seconds: 12));
-    if (!doc.exists) {
-      throw FirebaseAuthException(
-        code: 'user-not-found',
-        message: 'Bu kullanıcı adı bulunamadı.',
-      );
-    }
-
-    var email = doc.data()?['email']?.toString().trim().toLowerCase() ?? '';
-    if (email.contains('@')) return email;
-
-    // Eski kayıtlarda email usernames'te yok; profil / loginEmail'den dene.
-    final uid = doc.data()?['uid']?.toString() ?? '';
-    if (uid.isNotEmpty) {
-      final userRef = _db.collection('users').doc(uid);
-      try {
-        final userSnap =
-            await userRef.get().timeout(const Duration(seconds: 10));
-        email = userSnap.data()?['email']?.toString().trim().toLowerCase() ?? '';
-        if (email.contains('@')) return email;
-      } catch (e) {
-        debugPrint('girisKimliginiCoz public profil: $e');
-      }
-      try {
-        final loginSnap = await userRef
-            .collection('private')
-            .doc('loginEmail')
-            .get()
-            .timeout(const Duration(seconds: 10));
-        email = loginSnap.data()?['email']?.toString().trim().toLowerCase() ?? '';
-        if (email.contains('@')) return email;
-      } catch (e) {
-        debugPrint('girisKimliginiCoz loginEmail: $e');
-      }
-    }
-
-    throw FirebaseAuthException(
-      code: 'user-not-found',
-      message:
-          'Bu kullanıcı adı için giriş henüz hazır değil. Bir kez e-posta ile giriş yap, sonra kullanıcı adınla da girebilirsin.',
-    );
-  }
-
-  /// Firestore SDK (web) bağlanamazsa public get kurallarıyla REST yedek.
-  static Future<String> _kullaniciAdindanEmailRest(String kucuk) async {
-    final opts = DefaultFirebaseOptions.currentPlatform;
-    final encoded = Uri.encodeComponent(kucuk);
-    final uri = Uri.parse(
-      'https://firestore.googleapis.com/v1/projects/${opts.projectId}'
-      '/databases/(default)/documents/usernames/$encoded'
-      '?key=${Uri.encodeQueryComponent(opts.apiKey)}',
-    );
-
-    final yanit = await http.get(uri).timeout(const Duration(seconds: 15));
-    if (yanit.statusCode == 404) {
-      throw FirebaseAuthException(
-        code: 'user-not-found',
-        message: 'Bu kullanıcı adı bulunamadı.',
-      );
-    }
-    if (yanit.statusCode != 200) {
-      throw StateError('REST usernames ${yanit.statusCode}: ${yanit.body}');
-    }
-
-    final json = jsonDecode(yanit.body);
-    if (json is! Map<String, dynamic>) {
-      throw StateError('REST usernames beklenmeyen gövde');
-    }
-    final fields = json['fields'];
-    if (fields is! Map) {
-      throw FirebaseAuthException(
-        code: 'user-not-found',
-        message: 'Bu kullanıcı adı bulunamadı.',
-      );
-    }
-
-    var email = _firestoreRestString(fields, 'email')?.toLowerCase() ?? '';
-    if (email.contains('@')) return email;
-
-    final uid = _firestoreRestString(fields, 'uid') ?? '';
-    if (uid.isEmpty) {
-      throw FirebaseAuthException(
-        code: 'user-not-found',
-        message:
-            'Bu kullanıcı adı için giriş henüz hazır değil. Bir kez e-posta ile giriş yap, sonra kullanıcı adınla da girebilirsin.',
-      );
-    }
-
-    final loginUri = Uri.parse(
-      'https://firestore.googleapis.com/v1/projects/${opts.projectId}'
-      '/databases/(default)/documents/users/${Uri.encodeComponent(uid)}'
-      '/private/loginEmail'
-      '?key=${Uri.encodeQueryComponent(opts.apiKey)}',
-    );
-    final loginYanit =
-        await http.get(loginUri).timeout(const Duration(seconds: 15));
-    if (loginYanit.statusCode == 200) {
-      final loginJson = jsonDecode(loginYanit.body);
-      if (loginJson is Map<String, dynamic>) {
-        final loginFields = loginJson['fields'];
-        if (loginFields is Map) {
-          email =
-              _firestoreRestString(loginFields, 'email')?.toLowerCase() ?? '';
-          if (email.contains('@')) return email;
-        }
-      }
-    }
-
-    throw FirebaseAuthException(
-      code: 'user-not-found',
-      message:
-          'Bu kullanıcı adı için giriş henüz hazır değil. Bir kez e-posta ile giriş yap, sonra kullanıcı adınla da girebilirsin.',
-    );
-  }
-
-  static String? _firestoreRestString(Map fields, String alan) {
-    final deger = fields[alan];
-    if (deger is Map && deger['stringValue'] is String) {
-      return (deger['stringValue'] as String).trim();
-    }
-    return null;
   }
 
   /// E-posta doğrulandıktan sonra gerçek profili oluşturur (eski akış).

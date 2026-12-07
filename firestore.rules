@@ -279,7 +279,45 @@ service cloud.firestore {
         && robotEtkilesimPuaniFrom(request.resource.data) <= 10;
     }
 
+    // Seviye eşiği. İstemci gerekliGelisimPuani ile aynı bantlar.
+    function gerekliGelisim(seviye) {
+      return seviye <= 1 ? 50
+        : seviye == 2 ? 75
+        : seviye == 3 ? 100
+        : seviye == 4 ? 150
+        : seviye == 5 ? 200
+        : seviye == 6 ? 120
+        : seviye == 7 ? 150
+        : seviye == 8 ? 180
+        : seviye == 9 ? 200
+        : seviye == 10 ? 300
+        : seviye == 11 ? 450
+        : seviye == 12 ? 500
+        : seviye == 13 ? 550
+        : seviye == 14 ? 600
+        : seviye == 15 ? 700
+        : seviye == 16 ? 800
+        : seviye == 17 ? 900
+        : seviye == 18 ? 1000
+        : seviye == 19 ? 1200
+        : seviye < 30 ? 1200
+        : seviye < 40 ? 1400
+        : seviye < 50 ? 1600
+        : seviye < 60 ? 1800
+        : 2000;
+    }
+
+    // Gelişim, eşik kadar harcanıp seviye +1 olduysa true.
+    // odul: yumurta 2/3/5/10, yemek 15, uyku 40.
+    function gelisimAtladi(eskiS, eskiG, yeniG, odul) {
+      let gerek = gerekliGelisim(eskiS);
+      return eskiG + odul >= gerek
+        && yeniG == eskiG + odul - gerek
+        && yeniG >= 0;
+    }
+
     // 1–5: gelişim / +1 seviye. İç alan hasOnly şartı yok (web map rewrite).
+    // +1 yalnız gerçek eşik harcamasıyla (bedava seviye yok).
     function ownerYumurtaGelisimOk() {
       let eskiSeviye = robotSeviyeFrom(resource.data);
       let yeniSeviye = robotSeviyeFrom(request.resource.data);
@@ -305,29 +343,314 @@ service cloud.firestore {
                   == robotGelisimFrom(resource.data) + 10
             ))
           || (yeniSeviye == eskiSeviye + 1
-            && robotGelisimFrom(request.resource.data)
-                <= robotGelisimFrom(resource.data) + 10)
+            && (
+              gelisimAtladi(
+                eskiSeviye,
+                robotGelisimFrom(resource.data),
+                robotGelisimFrom(request.resource.data),
+                2
+              )
+              || gelisimAtladi(
+                eskiSeviye,
+                robotGelisimFrom(resource.data),
+                robotGelisimFrom(request.resource.data),
+                3
+              )
+              || gelisimAtladi(
+                eskiSeviye,
+                robotGelisimFrom(resource.data),
+                robotGelisimFrom(request.resource.data),
+                5
+              )
+              || gelisimAtladi(
+                eskiSeviye,
+                robotGelisimFrom(resource.data),
+                robotGelisimFrom(request.resource.data),
+                10
+              )
+            ))
         );
     }
 
-    // Profil / yemek / uyku: vil artmasın, seviye zıplamasın, tokluk +20 tavan.
-    function ownerRobotBakimOk() {
-      return resource.data.robot is map
-        && request.resource.data.robot is map
-        && changedOnly(['robot'])
+    // İhmal sıfırlaması: seviye 6+ -> 1, gelişim 0, tokluk 80, vil artmaz,
+    // alınmış vil seviyeleri ve seviye ödül listesi boşalır.
+    // Zincirin en başında durur; aksi halde 1000 ifade tavanı yazıyı keser.
+    // Tutmayan yazılar ilk iki karşılaştırmada çıkar, gövde çalışmaz.
+    function ownerYumurtaSifirlamaOk() {
+      return request.resource.data.get('robot', null) is map
+        && robotSeviyeFrom(request.resource.data) == 1
+        && robotSeviyeFrom(resource.data) >= 6
+        && ownerYumurtaSifirlamaGovde();
+    }
+
+    function ownerYumurtaSifirlamaGovde() {
+      let robot = request.resource.data.robot;
+      let oduller = robot.get('kazanilanSeviyeOdulleri', []);
+      let alinan = robot.get('alinanVilSeviyeleri', {});
+      let taban = robot.get('vilHediyeBaslangicSeviyesi', null);
+      return changedOnly(['robot'])
+        && resource.data.get('robot', null) is map
+        && robot is map
+        && robotGelisimFrom(request.resource.data) == 0
+        && robotToklukFrom(request.resource.data) == 80
+        && robotEtkilesimPuaniFrom(request.resource.data) >= 0
         && robotEtkilesimPuaniFrom(request.resource.data)
             <= robotEtkilesimPuaniFrom(resource.data)
-        && robotSeviyeFrom(request.resource.data)
-            <= robotSeviyeFrom(resource.data) + 1
-        && robotToklukFrom(request.resource.data) <= 100
+        && robot.get('enerji', null) == 70
+        && robot.get('mutluluk', null) == 65
+        && robot.get('uykuBitisMs', 0) == 0
+        && robot.get('uykuBaslangicMs', 0) == 0
+        && robot.get('uykuBaslangicEnerji', 0) == 0
+        && oduller is list
+        && oduller.size() == 0
+        && alinan is map
+        && alinan.size() == 0
+        && taban is number
+        && math.floor(taban) == math.ceil(taban)
+        && math.round(taban) == 1
+        && aclikOlumuKural()
+        && (!('isim' in robot)
+            || !(robot.isim is string)
+            || robot.isim.size() <= 24);
+    }
+
+    // Görünen tokluk 0 ve son pozitif anın üzerinden 72 saat geçmiş.
+    // Saat alanı yoksa ölüm yok (istemci saati o anda başlatır).
+    function aclikOlumuKural() {
+      let poz = resource.data.robot.get('sonToklukPozitifMs', null);
+      let simdi = request.time.toMillis();
+      return robotSeviyeFrom(resource.data) >= 6
+        && gorunenTokluk() <= 0
+        && poz is number
+        && poz > 0
+        && poz <= simdi
+        && simdi - poz >= 259200000;
+    }
+
+    // Senkron, uyku, uyandırma, isim/renk.
+    // Tokluk, alan varken artmaz. Alan hiç yoksa ilk yazı en fazla 80
+    // (eski kayıtlarda tokluk yoktur; istemci bir kez 80 basar).
+    // Seviye +1 yalnız uyku ödülü (40) eşiğiyle, seviye 11+.
+    // kazanilanSeviyeOdulleri kozmetiktir; senkronda yalnız büyüyebilir.
+    function ownerRobotSenkronOk() {
+      let eskiS = robotSeviyeFrom(resource.data);
+      let yeniS = robotSeviyeFrom(request.resource.data);
+      let eskiG = robotGelisimFrom(resource.data);
+      let yeniG = robotGelisimFrom(request.resource.data);
+      let ic = request.resource.data.robot.diff(resource.data.robot)
+          .affectedKeys();
+      let robot = request.resource.data.robot;
+      return changedOnly(['robot'])
+        && robotEtkilesimPuaniFrom(request.resource.data)
+            == robotEtkilesimPuaniFrom(resource.data)
+        && toklukSenkronOk()
+        && yeniS >= eskiS
+        && yeniS <= eskiS + 1
         && (
-          robotToklukFrom(request.resource.data)
-              <= robotToklukFrom(resource.data) + 20
-          || ownerVilHarcamaliYemekOk()
+          (yeniS == eskiS && yeniG == eskiG)
+          || (yeniS == eskiS
+              && yeniG == eskiG + 40
+              && eskiS >= 11
+              && ic.hasAny(['uykuBitisMs', 'uykuBaslangicMs']))
+          || (yeniS == eskiS + 1
+              && eskiS >= 11
+              && ic.hasAny(['uykuBitisMs', 'uykuBaslangicMs'])
+              && gelisimAtladi(eskiS, eskiG, yeniG, 40))
         )
-        && (!('isim' in request.resource.data.robot)
-            || !(request.resource.data.robot.isim is string)
-            || request.resource.data.robot.isim.size() <= 24);
+        && (!ic.hasAny(['isim'])
+            || (eskiS >= 5
+                && robot.get('isim', '') is string
+                && robot.get('isim', '').size() > 0
+                && robot.get('isim', '').size() <= 24))
+        && (!ic.hasAny(['renk'])
+            || (robot.get('renk', '') is string
+                && robot.get('renk', '').size() > 0
+                && robot.get('renk', '').size() <= 32))
+        && !ic.hasAny([
+          'alinanVilSeviyeleri',
+          'sonArkadasYemek',
+          'vilHediyeSeviyesi',
+          'vilHediyeBaslangicSeviyesi'
+        ])
+        && kazanilanOdulListesiOk()
+        && sonToklukPozitifIleriOk();
+    }
+
+    // Alan sayıysa artmaz. Yoksa veya sayı değilse ilk yazı 0–80.
+    function toklukSenkronOk() {
+      let eski = resource.data.robot.get('tokluk', null);
+      let yeni = robotToklukFrom(request.resource.data);
+      return yeni >= 0
+        && yeni <= 100
+        && (
+          (eski is number && yeni <= eski)
+          || (!(eski is number) && yeni <= 80)
+        );
+    }
+
+    // Yeni liste eskisini silmez, yalnız 2,3,4,5,7,10 ve ulaşılan seviye.
+    function kazanilanOdulListesiOk() {
+      let ic = request.resource.data.robot.diff(resource.data.robot)
+          .affectedKeys();
+      let eski = resource.data.robot.get('kazanilanSeviyeOdulleri', []);
+      let yeni = request.resource.data.robot.get('kazanilanSeviyeOdulleri', []);
+      let seviye = robotSeviyeFrom(request.resource.data);
+      return !ic.hasAny(['kazanilanSeviyeOdulleri'])
+        || (
+          yeni is list
+          && yeni.size() <= 6
+          && yeni.hasOnly([2, 3, 4, 5, 7, 10])
+          && eski is list
+          && yeni.hasAll(eski)
+          && (!yeni.hasAny([2]) || seviye >= 2)
+          && (!yeni.hasAny([3]) || seviye >= 3)
+          && (!yeni.hasAny([4]) || seviye >= 4)
+          && (!yeni.hasAny([5]) || seviye >= 5)
+          && (!yeni.hasAny([7]) || seviye >= 7)
+          && (!yeni.hasAny([10]) || seviye >= 10)
+        );
+    }
+
+    // Açlık saati geriye alınamaz. Yoksa yalnız "şimdi" yazılır.
+    function sonToklukPozitifIleriOk() {
+      let ic = request.resource.data.robot.diff(resource.data.robot)
+          .affectedKeys();
+      let eski = resource.data.robot.get('sonToklukPozitifMs', null);
+      let yeni = request.resource.data.robot.get('sonToklukPozitifMs', null);
+      let simdi = request.time.toMillis();
+      return !ic.hasAny(['sonToklukPozitifMs'])
+        || (yeni is number
+            && yeni <= simdi + 180000
+            && (eski == null || !(eski is number) || yeni >= eski - 180000)
+            && (eski is number || yeni >= simdi - 180000));
+    }
+
+    // Taban bir kez, tam olarak mevcut seviyeye yazılır. Sonra değişmez.
+    function vilHediyeTabanYazOk() {
+      let eski = resource.data.robot.get('vilHediyeBaslangicSeviyesi', null);
+      let yeni = request.resource.data.robot.get('vilHediyeBaslangicSeviyesi', null);
+      let seviye = robotSeviyeFrom(resource.data);
+      return changedOnly(['robot'])
+        && eski == null
+        && yeni is number
+        && math.floor(yeni) == math.ceil(yeni)
+        && math.round(yeni) == seviye
+        && seviye >= 1
+        && robotSeviyeFrom(request.resource.data) == seviye
+        && robotEtkilesimPuaniFrom(request.resource.data)
+            == robotEtkilesimPuaniFrom(resource.data)
+        && robotGelisimFrom(request.resource.data)
+            == robotGelisimFrom(resource.data)
+        && robotToklukFrom(request.resource.data)
+            == robotToklukFrom(resource.data);
+    }
+
+    // Kendi yemeği: tam 15 vil. Tokluk 0–100 (açlık düşmüş kayıt + 20).
+    // Seviye +1 yalnız 15 gelişim eşiğiyle.
+    function ownerYemekYazisiOk() {
+      let eskiS = robotSeviyeFrom(resource.data);
+      let yeniS = robotSeviyeFrom(request.resource.data);
+      let eskiG = robotGelisimFrom(resource.data);
+      let yeniG = robotGelisimFrom(request.resource.data);
+      return changedOnly(['robot'])
+        && eskiS >= 6
+        && robotEtkilesimPuaniFrom(resource.data)
+            - robotEtkilesimPuaniFrom(request.resource.data) == 15
+        && robotEtkilesimPuaniFrom(request.resource.data) >= 0
+        && robotToklukFrom(request.resource.data) >= 0
+        && robotToklukFrom(request.resource.data) <= 100
+        && yeniS >= eskiS
+        && yeniS <= eskiS + 1
+        && (
+          (yeniS == eskiS && (yeniG == eskiG || yeniG == eskiG + 15))
+          || (yeniS == eskiS + 1 && gelisimAtladi(eskiS, eskiG, yeniG, 15))
+        )
+        && request.resource.data.robot.diff(resource.data.robot)
+            .affectedKeys().hasOnly([
+              'etkilesimPuani',
+              'tokluk',
+              'sonToklukTickMs',
+              'sonUygulamaMs',
+              'sonToklukPozitifMs',
+              'gelisimPuani',
+              'mutluluk',
+              'enerji',
+              'seviye',
+              'sonEtkilesimMs',
+              'sonMutlulukTickMs',
+              'sonEnerjiDususMs',
+              'sonAktiviteMs'
+            ])
+        && sonToklukPozitifIleriOk();
+    }
+
+    // Sosyal ödül, yalnız vil. Seviye / tokluk / gelişim oynamaz.
+    function robotSosyalOdulOk() {
+      let ic = request.resource.data.robot.diff(resource.data.robot)
+          .affectedKeys();
+      return changedOnly(['robot'])
+        && robotSeviyeFrom(resource.data) >= 6
+        && robotSeviyeFrom(request.resource.data)
+            == robotSeviyeFrom(resource.data)
+        && robotGelisimFrom(request.resource.data)
+            == robotGelisimFrom(resource.data)
+        && robotToklukFrom(request.resource.data)
+            <= robotToklukFrom(resource.data)
+        && ic.hasOnly(['etkilesimPuani'])
+        && (
+          robotEtkilesimPuaniChangedBy(2)
+          || robotEtkilesimPuaniChangedBy(3)
+          || robotEtkilesimPuaniChangedBy(5)
+          || robotEtkilesimPuaniChangedBy(10)
+        );
+    }
+
+    // Arkadaşa yemek veren: tam 20 vil, kendi tokluğu ve seviyesi artmaz.
+    function arkadasYemekVerenOk() {
+      return changedOnly(['robot'])
+        && robotSeviyeFrom(resource.data) >= 6
+        && robotEtkilesimPuaniFrom(resource.data)
+            - robotEtkilesimPuaniFrom(request.resource.data) == 20
+        && robotEtkilesimPuaniFrom(request.resource.data) >= 0
+        && robotSeviyeFrom(request.resource.data)
+            == robotSeviyeFrom(resource.data)
+        && robotGelisimFrom(request.resource.data)
+            == robotGelisimFrom(resource.data)
+        && robotToklukFrom(request.resource.data)
+            <= robotToklukFrom(resource.data)
+        && request.resource.data.robot.diff(resource.data.robot)
+            .affectedKeys().hasOnly(['etkilesimPuani', 'sonArkadasYemek']);
+    }
+
+    function robotVilDelta() {
+      return robotEtkilesimPuaniFrom(request.resource.data)
+          - robotEtkilesimPuaniFrom(resource.data);
+    }
+
+    // Yalnız robot değiştiyse tek dal. Tutmayan yazı false döner; diğer
+    // dallar çalışmaz (1000 ifade tavanına düşülmez).
+    function robotYazisiOk(userId) {
+      return !isOwner(userId) ? arkadasMaskotYemekOk(userId)
+        : !('robot' in resource.data) ? ownerRobotKurOk()
+        : !(resource.data.get('robot', null) is map
+            && request.resource.data.get('robot', null) is map) ? false
+        : (robotSeviyeFrom(request.resource.data) == 1
+            && robotSeviyeFrom(resource.data) >= 6) ? ownerYumurtaSifirlamaOk()
+        : robotVilDelta() > 0 ? (ownerSeviyeHediyeOk() || robotSosyalOdulOk())
+        : robotVilDelta() == -15 ? ownerYemekYazisiOk()
+        : robotVilDelta() == -20 ? arkadasYemekVerenOk()
+        : robotVilDelta() != 0 ? false
+        : request.resource.data.robot.diff(resource.data.robot)
+            .affectedKeys().hasOnly(['vilHediyeBaslangicSeviyesi'])
+            ? vilHediyeTabanYazOk()
+        : (robotSeviyeFrom(resource.data) < 6
+            && (
+              robotSeviyeFrom(request.resource.data)
+                  != robotSeviyeFrom(resource.data)
+              || robotGelisimFrom(request.resource.data)
+                  != robotGelisimFrom(resource.data)
+            )) ? ownerYumurtaGelisimOk()
+        : ownerRobotSenkronOk();
     }
 
     // Vibel ismi / rengi: seviye ve vil sabit kalsın (iç alan diff'ine güvenme).
@@ -374,6 +697,8 @@ service cloud.firestore {
         && request.resource.data.robot is map
         && robotSeviyeFrom(resource.data) >= 6
         && robotSeviyeFrom(request.resource.data)
+            >= robotSeviyeFrom(resource.data)
+        && robotSeviyeFrom(request.resource.data)
             <= robotSeviyeFrom(resource.data) + 1
         && robotToklukFrom(request.resource.data) >= 0
         && robotToklukFrom(request.resource.data) <= 100
@@ -415,15 +740,43 @@ service cloud.firestore {
             .affectedKeys().hasOnly(['etkilesimPuani']);
     }
 
-    // Seviye hediyesi: 6–20 arası +50, 21 ve sonrası +100. Seviye bu yazımda
-    // değişmez; aynı seviye ikinci kez yazılamaz.
+    // Seviye hediyesi: 6–20 arası +50, 21+ ise +100. Seviye bu yazımda değişmez.
+    // Bir yazımda tek anahtar. Anahtar ya şu anki seviyedir ya da daha önce
+    // ulaşılmış ama alınmamış bir seviyedir (vilHediyeSeviyesi). Ulaşılmamış
+    // seviye, yanlış miktar ve ikinci kez alma kapalıdır.
+    // Taban yoksa yalnız güncel seviye (eski uygulama). Taban varsa
+    // hem güncel hem kaçan yalnız tabanın üstündeki seviyeler.
     function ownerSeviyeHediyeOk() {
+      let ic = request.resource.data.robot.diff(resource.data.robot)
+          .affectedKeys();
+      let delta = robotVilDelta();
+      let tabanHam = resource.data.robot.get('vilHediyeBaslangicSeviyesi', null);
+      let tabanVar = tabanHam is number
+          && math.floor(tabanHam) == math.ceil(tabanHam);
+      let taban = tabanVar ? math.round(tabanHam) : 0;
+      let kacan = ic.hasAny(['vilHediyeSeviyesi'])
+          ? request.resource.data.robot.get('vilHediyeSeviyesi', null)
+          : null;
+      return resource.data.get('robot', null) is map
+        && request.resource.data.get('robot', null) is map
+        && ic.hasAny(['alinanVilSeviyeleri'])
+        && !ic.hasAny(['vilHediyeBaslangicSeviyesi'])
+        && (delta == 50 || delta == 100)
+        && (ic.hasAny(['vilHediyeSeviyesi'])
+            ? (tabanVar
+                && kacan is number
+                && math.round(kacan) > taban
+                && ownerSeviyeHediyeKacanOk())
+            : ((!tabanVar || robotSeviyeFrom(resource.data) > taban)
+                && ownerSeviyeHediyeGuncelOk()));
+    }
+
+    function ownerSeviyeHediyeGuncelOk() {
       let seviye = robotSeviyeFrom(resource.data);
       let anahtar = string(seviye);
       let onceki = resource.data.robot.get('alinanVilSeviyeleri', {});
       let sonraki = request.resource.data.robot.get('alinanVilSeviyeleri', {});
       return changedOnly(['robot'])
-        && resource.data.robot is map
         && seviye >= 6
         && robotSeviyeFrom(request.resource.data) == seviye
         && robotGelisimFrom(request.resource.data) == robotGelisimFrom(resource.data)
@@ -433,6 +786,44 @@ service cloud.firestore {
         && onceki is map
         && sonraki is map
         && sonraki.size() == onceki.size() + 1
+        && sonraki[anahtar] == true
+        && !onceki.keys().hasAny([anahtar]);
+    }
+
+    function ownerSeviyeHediyeKacanOk() {
+      let hedef = request.resource.data.robot.get('vilHediyeSeviyesi', null);
+      // İstemci sayısı bazen float yazılır. floor ve ceil ikisi de int döner;
+      // eşitlerse değer tam sayıdır. int ile float == karşılaştırması yapılmaz.
+      return hedef is number
+        && math.floor(hedef) == math.ceil(hedef)
+        && ownerSeviyeHediyeKacanGovde(math.round(hedef));
+    }
+
+    function ownerSeviyeHediyeKacanGovde(hedef) {
+      let seviye = robotSeviyeFrom(resource.data);
+      let anahtar = string(hedef);
+      let onceki = resource.data.robot.get('alinanVilSeviyeleri', {});
+      let sonraki = request.resource.data.robot.get('alinanVilSeviyeleri', {});
+      let ek = sonraki.diff(onceki);
+      return changedOnly(['robot'])
+        && seviye >= 6
+        && hedef >= 6
+        && hedef <= seviye
+        && robotSeviyeFrom(request.resource.data) == seviye
+        && robotGelisimFrom(request.resource.data) == robotGelisimFrom(resource.data)
+        && robotEtkilesimPuaniChangedBy(hedef >= 21 ? 100 : 50)
+        && request.resource.data.robot.diff(resource.data.robot)
+            .affectedKeys().hasOnly([
+              'etkilesimPuani',
+              'alinanVilSeviyeleri',
+              'vilHediyeSeviyesi'
+            ])
+        && onceki is map
+        && sonraki is map
+        && sonraki.size() == onceki.size() + 1
+        && ek.addedKeys().hasOnly([anahtar])
+        && ek.removedKeys().size() == 0
+        && ek.changedKeys().size() == 0
         && sonraki[anahtar] == true
         && !onceki.keys().hasAny([anahtar]);
     }
@@ -464,30 +855,71 @@ service cloud.firestore {
       return sosyalVilHarcaniyor(3);
     }
 
+    // Tokluk saati: istemci _toklukSaatiMs ile aynı sıra.
+    function toklukSaatiMs() {
+      let r = resource.data.robot;
+      let simdi = request.time.toMillis();
+      let tick = r.get('sonToklukTickMs', 0);
+      let uyg = r.get('sonUygulamaMs', 0);
+      let akt = r.get('sonAktiviteMs', 0);
+      let poz = r.get('sonToklukPozitifMs', 0);
+      return (tick is number && tick > 0 && tick <= simdi) ? tick
+        : (uyg is number && uyg > 0 && uyg <= simdi) ? uyg
+        : (akt is number && akt > 0 && akt <= simdi) ? akt
+        : (poz is number && poz > 0 && poz <= simdi) ? poz
+        : simdi;
+    }
+
+    // Kayıtlı tokluk, 300 dakikada 100 puan düşer. Uyurken düşmez.
+    // request.time istemci saatiyle aynı formül (tam boşalma 18_000_000 ms).
+    function gorunenTokluk() {
+      let kayit = robotToklukFrom(resource.data);
+      let simdi = request.time.toMillis();
+      let uyku = resource.data.robot.get('uykuBitisMs', 0);
+      let saat = toklukSaatiMs();
+      let gecen = simdi > saat ? simdi - saat : 0;
+      let dusus = math.floor(gecen * 100 / 18000000);
+      return (uyku is number && uyku > simdi) ? kayit
+        : (kayit > dusus ? kayit - dusus : 0);
+    }
+
+    // Arkadaş yemeği: yeni tokluk, görünen (zamanla düşmüş) değer + 20'yi
+    // aşamaz ve görünenin 1 puan altına inemez. Kayıtlı değerin altına
+    // inmek serbest (açlık); keyfi sıfırlamak değil. ±1 saat kayması payı.
     function arkadasMaskotYemekOk(userId) {
       let ust = request.resource.data.diff(resource.data).affectedKeys();
+      let ic = request.resource.data.robot.diff(resource.data.robot)
+          .affectedKeys();
+      let gorunen = gorunenTokluk();
+      let yeni = robotToklukFrom(request.resource.data);
+      let tavan = gorunen + 20 > 100 ? 100 : gorunen + 20;
       return isSignedIn()
         && request.auth.uid != userId
-        && (karsilikliTakipOk(request.auth.uid, userId)
-          || exists(/databases/$(database)/documents/users/$(userId)/retyBaglari/$(request.auth.uid)))
+        && ust.hasOnly(['robot'])
+        && resource.data.get('robot', null) is map
         && request.resource.data.robot is map
-        && !ust.hasAny([
-          'puan',
-          'isModerator',
-          'kullaniciAdi',
-          'adSoyad',
-          'uid',
-          'email',
-          'hesapGizli',
-          'aramaSkoru',
-          'raporNedeniyleGizli',
-          'reklamVil'
+        && robotSeviyeFrom(resource.data) >= 6
+        && robotSeviyeFrom(request.resource.data)
+            == robotSeviyeFrom(resource.data)
+        && robotGelisimFrom(request.resource.data)
+            == robotGelisimFrom(resource.data)
+        && robotEtkilesimPuaniFrom(request.resource.data)
+            == robotEtkilesimPuaniFrom(resource.data)
+        && ic.hasOnly([
+          'tokluk',
+          'mutluluk',
+          'sonToklukTickMs',
+          'sonToklukPozitifMs',
+          'sonUygulamaMs',
+          'sonAktiviteMs'
         ])
-        && robotToklukFrom(request.resource.data) <= 100
-        && robotToklukFrom(request.resource.data)
-            <= robotToklukFrom(resource.data) + 20
-        && robotToklukFrom(request.resource.data)
-            >= robotToklukFrom(resource.data);
+        && (exists(/databases/$(database)/documents/users/$(userId)/retyBaglari/$(request.auth.uid))
+          || karsilikliTakipOk(request.auth.uid, userId))
+        && yeni >= 0
+        && yeni <= 100
+        && yeni >= gorunen - 1
+        && yeni <= tavan + 1
+        && sonToklukPozitifIleriOk();
     }
 
     function yorumSilOdulGeriAlOk(userId) {
@@ -1628,27 +2060,32 @@ service cloud.firestore {
     // =========================================================================
 
     match /usernames/{username} {
-      // Girişte oturum yokken kullanıcı adı → e-posta çözümlemesi için get açık.
-      // list: giriş + tavan (tüm e-postaları tarama).
-      allow get: if true;
+      // Müsaitlik kontrolü kayıtta Auth hesabı açıldıktan sonra yapılır;
+      // bahsetme de oturum ister. Oturumsuz get kapalı. Belgede e-posta yok.
+      // list: bahsetme önerisi, giriş + tavan.
+      allow get: if isSignedIn();
       allow list: if isSignedIn()
         && request.query.limit is int
         && request.query.limit > 0
         && request.query.limit <= 40;
       allow create: if isSignedIn()
         && emailVerified()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.email is string
-        && request.resource.data.email.size() >= 5
-        && request.resource.data.email.size() <= 320
         && username.size() >= 3
         && username.size() <= 30
+        && request.resource.data.keys().hasOnly(['uid', 'kullaniciAdi', 'createdAt'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.kullaniciAdi is string
+        && request.resource.data.kullaniciAdi.size() >= 3
+        && request.resource.data.kullaniciAdi.size() <= 30
+        && !('email' in request.resource.data)
         && !usernameHoldBaskasindaAktif(username);
       allow update: if isSignedIn()
         && resource.data.uid == request.auth.uid
         && request.resource.data.uid == resource.data.uid
+        && request.resource.data.keys().hasOnly(['uid', 'kullaniciAdi', 'createdAt'])
+        && !('email' in request.resource.data)
         && request.resource.data.diff(resource.data).affectedKeys()
-            .hasOnly(['kullaniciAdi', 'email', 'createdAt']);
+            .hasOnly(['kullaniciAdi', 'createdAt', 'email']);
       allow delete: if isSignedIn() && (
         !exists(/databases/$(database)/documents/usernames/$(username))
         || resource.data.uid == request.auth.uid
@@ -1659,6 +2096,302 @@ service cloud.firestore {
     // users — profil ve alt koleksiyonlar
     // =========================================================================
 
+    // Üst alan kümesi uymayan dalın gövdesi çalışmaz. Red, 1000 ifade
+    // tavanına düşmeden false döner.
+    function kullaniciYazisiOk(userId) {
+      let ust = request.resource.data.diff(resource.data).affectedKeys();
+      return ust.hasOnly(['robot']) ? robotYazisiOk(userId)
+        : ust.hasOnly(['robot', 'reklamVil'])
+            ? (isOwner(userId) && ownerReklamVilOk())
+        : ust.hasOnly(['haftalikGorev'])
+            ? (isOwner(userId) && haftalikGorevUpdateOk())
+        : (ust.hasAny([
+              'sonOdulHafta', 'rozetAltin', 'rozetGumus', 'rozetBronz',
+              'tacAltin', 'tacGumus', 'tacBronz'
+            ])
+            && ust.hasOnly([
+              'haftalikGorev', 'sonOdulHafta', 'robot',
+              'rozetAltin', 'rozetGumus', 'rozetBronz',
+              'sonTacHafta', 'tacAltin', 'tacGumus', 'tacBronz'
+            ])) ? (isOwner(userId) && haftaKapanisOdulOk())
+        : (ust.hasAny([
+              'adSoyad', 'kullaniciAdi', 'kullaniciAdiKucuk', 'photoUrl',
+              'avatarKey', 'hesapGizli', 'cocukHesabi', 'email', 'dogumTarihi'
+            ])
+            && ust.hasOnly([
+              'adSoyad', 'kullaniciAdi', 'kullaniciAdiKucuk', 'photoUrl',
+              'avatarKey', 'hesapGizli', 'cocukHesabi', 'email', 'dogumTarihi'
+            ])) ? (isOwner(userId) && ownerUserUpdateOk())
+        : ust.hasAny([
+              'gonderiSayisi', 'begeniSayisi', 'yorumSayisi', 'sonTakipOdulUid'
+            ]) ? (isOwner(userId) && skorYazisiOk(userId))
+        : ust.hasOnly(['raporNedeniyleGizli', 'raporGuncellenmeTarihi'])
+            ? isModerator()
+        : false;
+    }
+
+    // Beğeni geri alma: dev fonksiyonu gezmeden, aynı yazımda like silinmişse.
+    function begeniGeriAlKisa(userId) {
+      let postId = request.resource.data.sonBegeniPuanPostId;
+      return isOwner(userId)
+        && changedOnly(['puan', 'begeniSayisi', 'sonBegeniPuanPostId'])
+        && intChangedBy('puan', -2)
+        && intChangedBy('begeniSayisi', -1)
+        && postId is string
+        && postId.size() > 0
+        && userCountersNonNegative()
+        && exists(/databases/$(database)/documents/users/$(userId)/likedPosts/$(postId))
+        && !existsAfter(/databases/$(database)/documents/users/$(userId)/likedPosts/$(postId))
+        && begeniKaydiVar(postId)
+        && !begeniKaydiVarSonra(postId);
+    }
+
+    // Sayaç yazısı: delta uymuyorsa ağır fonksiyonlara girilmez.
+    function skorYazisiOk(userId) {
+      let ust = request.resource.data.diff(resource.data).affectedKeys();
+      return (ust.hasAny(['gonderiSayisi'])
+          && (intChangedBy('gonderiSayisi', 1) || intChangedBy('gonderiSayisi', -1))
+          && (ownerGonderiSayacOk(userId) || ownerScoreUpdateOk(userId)))
+        || (ust.hasAny(['begeniSayisi'])
+          && (intChangedBy('begeniSayisi', 1)
+              ? ownerSosyalSkorKazanimOk(userId)
+              : intChangedBy('begeniSayisi', -1)
+                  ? (begeniGeriAlKisa(userId) || ownerScoreUpdateOk(userId))
+              : false))
+        || (ust.hasAny(['yorumSayisi'])
+          && (intChangedBy('yorumSayisi', 1) || intChangedBy('yorumSayisi', -1))
+          && (ownerSosyalSkorKazanimOk(userId)
+            || ownerSosyalGeriAlimOk(userId)
+            || ownerScoreUpdateOk(userId)))
+        || (ust.hasAny(['sonTakipOdulUid'])
+          && !ust.hasAny(['gonderiSayisi', 'begeniSayisi', 'yorumSayisi'])
+          && (intChangedBy('puan', 5) || intChangedBy('puan', -5))
+          && (ownerSosyalSkorKazanimOk(userId) || ownerScoreUpdateOk(userId)));
+    }
+
+    function tamSayi(n) {
+      return n is number && math.floor(n) == math.ceil(n);
+    }
+
+    function utcGunIndeksi() {
+      return math.floor(request.time.toMillis() / 86400000);
+    }
+
+    function ebeveynYol(userId) {
+      return /databases/$(database)/documents/users/$(userId)/private/ebeveyn;
+    }
+
+    function ebeveynPinYol(userId) {
+      return /databases/$(database)/documents/users/$(userId)/private/ebeveynPin;
+    }
+
+    function ebeveynDenemeYol(userId) {
+      return /databases/$(database)/documents/users/$(userId)/private/ebeveynDeneme;
+    }
+
+    function pinOzetFormu(deger) {
+      return deger is string
+        && deger.size() == 64
+        && deger.matches('^[0-9a-f]{64}$');
+    }
+
+    // Okunur ayar. PIN özeti burada durmaz.
+    function ebeveynAlanlari() {
+      return request.resource.data.keys().hasOnly([
+        'limitDk', 'gun', 'kullanilanDk', 'pinVar',
+        'pinDeneme', 'kilitBitisMs', 'sonOnayMs', 'sema'
+      ]);
+    }
+
+    function ebeveynSayilari() {
+      let d = request.resource.data;
+      return tamSayi(d.limitDk) && d.limitDk >= 15 && d.limitDk <= 180
+        && tamSayi(d.gun)
+        && tamSayi(d.kullanilanDk) && d.kullanilanDk >= 0 && d.kullanilanDk <= 1440
+        && d.pinVar is bool
+        && tamSayi(d.pinDeneme) && d.pinDeneme >= 0 && d.pinDeneme <= 20
+        && tamSayi(d.kilitBitisMs) && d.kilitBitisMs >= 0
+        && tamSayi(d.sonOnayMs) && d.sonOnayMs >= 0
+        && (d.sema == 1 || d.sema == 2);
+    }
+
+    function ebeveynOlusturOk(userId) {
+      let d = request.resource.data;
+      return ebeveynAlanlari()
+        && ebeveynSayilari()
+        && d.pinDeneme == 0
+        && d.kilitBitisMs == 0
+        && d.sonOnayMs == 0
+        && d.gun == utcGunIndeksi()
+        && (
+          (d.pinVar == false && d.limitDk == 90 && d.sema == 2)
+          || (d.pinVar == true && d.sema == 1 && ebeveynPinIlkKez(userId))
+          || (d.pinVar == true && d.sema == 2 && ebeveynPinIlkKez(userId))
+        );
+    }
+
+    function ebeveynPinIlkKez(userId) {
+      let yol = ebeveynPinYol(userId);
+      return existsAfter(yol) && ebeveynPinIlkGovde(userId);
+    }
+
+    function ebeveynPinIlkGovde(userId) {
+      let pin = getAfter(ebeveynPinYol(userId)).data;
+      return pin.keys().hasOnly(['pinOzet', 'pinDeneme', 'kilitBitisMs', 'onayMs'])
+        && pinOzetFormu(pin.pinOzet)
+        && pin.pinDeneme == 0
+        && pin.kilitBitisMs == 0
+        && pin.onayMs == 0;
+    }
+
+    function ebeveynTikOk() {
+      let eski = resource.data;
+      let yeni = request.resource.data;
+      let artis = yeni.kullanilanDk - eski.kullanilanDk;
+      return yeni.pinVar == eski.pinVar
+        && yeni.limitDk == eski.limitDk
+        && yeni.pinDeneme == eski.pinDeneme
+        && yeni.kilitBitisMs == eski.kilitBitisMs
+        && yeni.sonOnayMs == eski.sonOnayMs
+        && yeni.sema == eski.sema
+        && (
+          (yeni.gun == eski.gun && artis >= 1 && artis <= 15)
+          || (yeni.gun == utcGunIndeksi()
+              && yeni.gun != eski.gun
+              && yeni.kullanilanDk >= 0
+              && yeni.kullanilanDk <= 15)
+        );
+    }
+
+    function ebeveynPinIlkBagOk(userId) {
+      return resource.data.pinVar == false
+        && request.resource.data.pinVar == true
+        && request.resource.data.pinDeneme == 0
+        && request.resource.data.kilitBitisMs == 0
+        && request.resource.data.sonOnayMs == 0
+        && request.resource.data.sema == 2
+        && request.resource.data.gun == resource.data.gun
+        && request.resource.data.kullanilanDk >= resource.data.kullanilanDk
+        && request.resource.data.kullanilanDk
+            <= resource.data.kullanilanDk + 15
+        && ebeveynPinIlkKez(userId);
+    }
+
+    // Doğru özet deneme belgesinde kalır ve çocuk onu okuyamaz. Eski belge
+    // yeniden oynatılamasın diye zaman damgası bu isteğin request.time'ı
+    // olmalı (istemci FieldValue.serverTimestamp yazar). Bayat belge veya
+    // deneme yazılmadan yapılan pin/ayar batch'i tutmaz.
+    function ebeveynDenemeTaze(userId) {
+      let d = getAfter(ebeveynDenemeYol(userId)).data;
+      return d.keys().hasAll(['ozet', 'zaman'])
+        && pinOzetFormu(d.ozet)
+        && d.zaman == request.time;
+    }
+
+    function ebeveynAynaOk(userId) {
+      return existsAfter(ebeveynPinYol(userId))
+        && existsAfter(ebeveynDenemeYol(userId))
+        && ebeveynAynaGovde(userId);
+    }
+
+    function ebeveynAynaGovde(userId) {
+      let pin = getAfter(ebeveynPinYol(userId)).data;
+      let denemeTaze = ebeveynDenemeTaze(userId);
+      let eski = resource.data;
+      let yeni = request.resource.data;
+      let simdi = request.time.toMillis();
+      let onay = pin.onayMs > eski.sonOnayMs
+        && pin.onayMs >= simdi - 180000
+        && pin.onayMs <= simdi + 180000;
+      return denemeTaze
+        && yeni.pinDeneme == pin.pinDeneme
+        && yeni.kilitBitisMs == pin.kilitBitisMs
+        && yeni.pinVar == true
+        && yeni.gun == eski.gun
+        && (
+          (!onay
+            && yeni.limitDk == eski.limitDk
+            && yeni.kullanilanDk == eski.kullanilanDk
+            && yeni.sonOnayMs == eski.sonOnayMs
+            && yeni.sema == eski.sema)
+          || (onay
+            && yeni.sonOnayMs == pin.onayMs
+            && yeni.kullanilanDk <= eski.kullanilanDk
+            && yeni.kullanilanDk >= eski.kullanilanDk - 30
+            && (yeni.sema == eski.sema || yeni.sema == 2))
+        );
+    }
+
+    function ebeveynGuncelleOk(userId) {
+      return ebeveynAlanlari()
+        && ebeveynSayilari()
+        && (ebeveynTikOk()
+          || ebeveynPinIlkBagOk(userId)
+          || ebeveynAynaOk(userId));
+    }
+
+    function ebeveynPinOlusturOk() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['pinOzet', 'pinDeneme', 'kilitBitisMs', 'onayMs'])
+        && pinOzetFormu(d.pinOzet)
+        && d.pinDeneme == 0
+        && d.kilitBitisMs == 0
+        && d.onayMs == 0;
+    }
+
+    function ebeveynPinGuncelleOk(userId) {
+      let eski = resource.data;
+      let yeni = request.resource.data;
+      let simdi = request.time.toMillis();
+      let yol = ebeveynDenemeYol(userId);
+      return yeni.keys().hasOnly(['pinOzet', 'pinDeneme', 'kilitBitisMs', 'onayMs'])
+        && existsAfter(yol)
+        && ebeveynPinGuncelleGovde(userId, eski, yeni, simdi);
+    }
+
+    function ebeveynPinGuncelleGovde(userId, eski, yeni, simdi) {
+      let deneme = getAfter(ebeveynDenemeYol(userId)).data;
+      let taze = ebeveynDenemeTaze(userId);
+      let kilitAktif = eski.kilitBitisMs > simdi;
+      let kilitGecti = eski.kilitBitisMs > 0 && eski.kilitBitisMs <= simdi;
+      let taban = kilitGecti ? 0 : eski.pinDeneme;
+      // taze başta: özet alanı yoksa sonraki okuma kuralı patlatmasın.
+      let dogru = taze
+        && deneme.ozet == eski.pinOzet
+        && yeni.onayMs > eski.onayMs
+        && yeni.onayMs >= simdi - 180000
+        && yeni.onayMs <= simdi + 180000
+        && yeni.pinDeneme == 0
+        && yeni.kilitBitisMs == 0
+        && (yeni.pinOzet == eski.pinOzet || pinOzetFormu(yeni.pinOzet));
+      let yanlis = taze
+        && !kilitAktif
+        && deneme.ozet != eski.pinOzet
+        && yeni.pinOzet == eski.pinOzet
+        && yeni.onayMs == eski.onayMs
+        && yeni.pinDeneme == taban + 1
+        && yeni.pinDeneme <= 20
+        && (
+          (yeni.pinDeneme < 5
+            && yeni.kilitBitisMs == (kilitGecti ? 0 : eski.kilitBitisMs))
+          || (yeni.pinDeneme >= 5
+            && yeni.kilitBitisMs >= simdi + 720000
+            && yeni.kilitBitisMs <= simdi + 1080000)
+        );
+      return dogru || yanlis;
+    }
+
+    function ebeveynDenemeYazOk() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['ozet', 'zaman'])
+        && pinOzetFormu(d.ozet)
+        && d.zaman == request.time;
+    }
+
+    function ebeveynBelgesiSilinebilir(userId) {
+      return !existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
     match /users/{userId} {
       // Tekil profil: yalnızca girişli (UID tahmin etmek zor; REST anahtarı yetmez).
       // Liste: giriş + zorunlu tavan — limitsiz “hepsini ver” yok.
@@ -1668,38 +2401,38 @@ service cloud.firestore {
         && request.query.limit > 0
         && request.query.limit <= 300;
       allow create: if isOwner(userId) && userCreateOk();
-      // Önemli: ownerScoreUpdateOk çok dallı; önce ucuz robot/profil kuralları.
-      // Aksi halde 1000 ifade limiti dolup renk/isim yazımı permission-denied olur.
-      allow update: if (isOwner(userId) && ownerRobotGorunumOk())
-        || (isOwner(userId) && ownerRobotBakimOk())
-        || (isOwner(userId) && ownerReklamVilOk())
-        || (isOwner(userId) && ownerSeviyeHediyeOk())
-        || ownerYemekKisaOk(userId)
-        || ownerGonderiSayacOk(userId)
-        || (isOwner(userId) && ownerSosyalMaskotOdulYazOk())
-        || ownerSosyalSkorKazanimOk(userId)
-        || ownerSosyalGeriAlimOk(userId)
-        || (isOwner(userId) && ownerYumurtaGelisimOk())
-        || (isOwner(userId) && ownerRobotKurOk())
-        || (isOwner(userId) && changedOnly(['robot']) && ownerVilHarcamaliYemekOk())
-        || (isOwner(userId) && ownerRobotYemekYazOk())
-        || (isOwner(userId) && ownerUserUpdateOk())
-        || (isOwner(userId) && haftalikGorevUpdateOk())
-        || (isOwner(userId) && haftaKapanisOdulOk())
-        || arkadasMaskotYemekOk(userId)
-        || ownerScoreUpdateOk(userId)
-        || (isModerator()
-          && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['raporNedeniyleGizli', 'raporGuncellenmeTarihi']));
+      // Dal seçimi kullaniciYazisiOk içinde. Tutmayan yazı false döner.
+      allow update: if kullaniciYazisiOk(userId);
       allow delete: if isOwner(userId) || isModerator();
 
-      // account: yalnızca sahip. loginEmail: kullanıcı adı ile giriş (sadece e-posta).
+      // account: yalnızca sahip. loginEmail kullanılmıyor: okuma ve yazma kapalı,
+      // sahip silebilir (eski belge temizliği).
+      // ebeveyn okunur (PIN özeti yok). ebeveynPin ve ebeveynDeneme okunmaz.
+      // Bu üçü ancak kullanıcı belgesi de silinirken silinebilir.
       match /private/{docId} {
-        allow get: if docId == 'loginEmail'
-          || (isOwner(userId) && docId == 'account');
+        allow get: if isOwner(userId)
+          && (docId == 'account' || docId == 'ebeveyn');
         allow list: if false;
-        allow create, update, delete: if isOwner(userId)
-          && (docId == 'account' || docId == 'loginEmail');
+        allow create: if isOwner(userId) && (
+          docId == 'account'
+          || (docId == 'ebeveyn' && ebeveynOlusturOk(userId))
+          || (docId == 'ebeveynPin' && ebeveynPinOlusturOk())
+          || (docId == 'ebeveynDeneme' && ebeveynDenemeYazOk())
+        );
+        allow update: if isOwner(userId) && (
+          docId == 'account'
+          || (docId == 'ebeveyn' && ebeveynGuncelleOk(userId))
+          || (docId == 'ebeveynPin' && ebeveynPinGuncelleOk(userId))
+          || (docId == 'ebeveynDeneme' && ebeveynDenemeYazOk())
+        );
+        allow delete: if isOwner(userId) && (
+          docId == 'account'
+          || docId == 'loginEmail'
+          || (
+            (docId == 'ebeveyn' || docId == 'ebeveynPin' || docId == 'ebeveynDeneme')
+            && ebeveynBelgesiSilinebilir(userId)
+          )
+        );
       }
 
       match /following/{targetId} {
@@ -2053,34 +2786,20 @@ service cloud.firestore {
         && notBlockedPair(chatOtherParticipant(request.resource.data.participants))
         && userIsChild(request.auth.uid) != true
         && userIsChild(chatOtherParticipant(request.resource.data.participants)) != true;
-      allow update: if isSignedIn() && (
-        (
-          request.auth.uid in request.resource.data.participants
-          && request.resource.data.participants.size() == 2
-          && (
-            !resource.data.keys().hasAny(['participants'])
-            || request.auth.uid in resource.data.participants
-          )
-          && notBlockedPair(chatOtherParticipant(request.resource.data.participants))
-          && userIsChild(request.auth.uid) != true
-          && userIsChild(chatOtherParticipant(request.resource.data.participants)) != true
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participants'])
-        )
-        || (
-          request.auth.uid in resource.data.participants
-          && request.resource.data.participants == resource.data.participants
-          && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly([
-                'updatedAt',
-                'lastMessage',
-                'lastMessageAt',
-                'lastSenderUid',
-                'lastSeenBy',
-                'hiddenBy',
-                'mutedBy'
-              ])
-        )
-      );
+      // Katılımcılar yalnız oluşturmada yazılır; sonra değişmez.
+      allow update: if isSignedIn()
+        && request.auth.uid in resource.data.participants
+        && request.resource.data.participants == resource.data.participants
+        && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly([
+              'updatedAt',
+              'lastMessage',
+              'lastMessageAt',
+              'lastSenderUid',
+              'lastSeenBy',
+              'hiddenBy',
+              'mutedBy'
+            ]);
       allow delete: if isSignedIn()
         && request.auth.uid in resource.data.participants;
 
@@ -2115,8 +2834,9 @@ service cloud.firestore {
           && resource.data.senderUid == request.auth.uid
           && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['deleted', 'metin']);
+        // Yalnız kendi mesajı. Moderatörün rapor/içerik yetkisi ayrıdır.
         allow delete: if isSignedIn()
-          && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.participants;
+          && resource.data.senderUid == request.auth.uid;
       }
     }
 

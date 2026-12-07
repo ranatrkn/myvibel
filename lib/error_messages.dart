@@ -31,6 +31,14 @@ bool _ingilizceAuthMesaji(String metin) => RegExp(
   caseSensitive: false,
 ).hasMatch(metin);
 
+/// Release'te sade metin. Debug'da kural reddinin kodu da görünür.
+String _izinMetni(String temel, String ayrinti) {
+  if (!kDebugMode) return temel;
+  final ek = ayrinti.trim();
+  if (ek.isEmpty) return temel;
+  return '$temel ($ek)';
+}
+
 String _izinMesaji(String fallback) {
   // Genel “kullanıcı adını değiştir” gibi yanıltıcı fallback’leri ezme.
   final f = fallback.trim();
@@ -113,7 +121,7 @@ String internetAwareErrorMessage({
       return 'Güvenlik doğrulaması başarısız. Sayfayı yenile veya daha sonra dene.';
     }
     if (lower.contains('permission')) {
-      return _izinMesaji(fallback);
+      return _izinMetni(_izinMesaji(fallback), metin);
     }
     if (_teknikIngilizceMesaj(metin)) {
       return fallback;
@@ -147,7 +155,9 @@ String internetAwareErrorMessage({
 
   if (error is FirebaseException) {
     if (error.code == 'permission-denied') {
-      return _izinMesaji(fallback);
+      final ham = error.message?.trim() ?? '';
+      final ayrinti = ham.isEmpty ? error.code : '${error.code}: $ham';
+      return _izinMetni(_izinMesaji(fallback), ayrinti);
     }
     if (error.code == 'unavailable' ||
         error.code == 'deadline-exceeded' ||
@@ -179,7 +189,9 @@ String internetAwareErrorMessage({
     return 'Güvenlik doğrulaması başarısız. Sayfayı yenile veya daha sonra dene.';
   }
   if (_teknikIngilizceMesaj(error.toString())) {
-    if (text.contains('permission')) return _izinMesaji(fallback);
+    if (text.contains('permission')) {
+      return _izinMetni(_izinMesaji(fallback), error.toString());
+    }
     return fallback;
   }
   return fallback;

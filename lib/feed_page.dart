@@ -143,8 +143,12 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
       _seviyeAboneligi;
   Future<void> _seviyeKuyrugu = Future<void>.value();
   int? _bilinenSeviye;
+  int? _istenenSeviye;
+  int? _hediyeSaglamSeviye;
+  int _kutlamaBirikenVil = 0;
 
-  // Her seviye artışında bir kez kutlama. Vil, 6 ve sonrasında yazılır.
+  // Seviye artınca bir kez kutlama. Vil, 6 ve sonrasında; kaçan seviyeler
+  // ayrı yazılır. "Görüldü" ancak hediye kesinleşince kaydedilir.
   void _seviyeKutlamaBaslat() {
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid == null) return;
@@ -154,10 +158,13 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
         .doc(uid)
         .snapshots()
         .listen((snap) {
-      final seviye = MascotServis.tryParse(snap.data()?['robot'])?.seviye;
+      final ham = snap.data()?['robot'];
+      final robot = ham is Map ? Map<String, dynamic>.from(ham) : null;
+      final seviye = MascotServis.tryParse(robot)?.seviye;
       if (seviye == null) return;
+      _istenenSeviye = seviye;
       _seviyeKuyrugu = _seviyeKuyrugu
-          .then((_) => _seviyeKontrol(uid, seviye))
+          .then((_) => _seviyeKontrol(uid, seviye, robot))
           .catchError((Object e) {
         debugPrint('Seviye kutlaması kontrol edilemedi: $e');
       });
@@ -166,20 +173,77 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
     });
   }
 
-  Future<void> _seviyeKontrol(String uid, int seviye) async {
+  Future<void> _seviyeKontrol(
+    String uid,
+    int seviye,
+    Map<String, dynamic>? robot,
+  ) async {
+    if (!mounted) return;
     final anahtar = 'son_gorulen_seviye_$uid';
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     final onceki = _bilinenSeviye ?? prefs.getInt(anahtar);
-    if (onceki == seviye) return;
+
+    final tabanSonuc = await MascotServis.vilHediyeTabaniniSagla(
+      uid,
+      robotAnlik: robot,
+    );
+    if (!mounted) return;
+
+    if (onceki != null && seviye < onceki) {
+      _bilinenSeviye = seviye;
+      _hediyeSaglamSeviye = null;
+      _kutlamaBirikenVil = 0;
+      await prefs.setInt(anahtar, seviye);
+      return;
+    }
+
+    // İlk açılışta taban az önce bu seviyeye yazıldıysa geçmiş ödenmez.
+    // Taban zaten daha düşükse (yeni hesap veya yumurta) hediyeler akar.
+    if (onceki == null) {
+      _bilinenSeviye = seviye;
+      await prefs.setInt(anahtar, seviye);
+      if (tabanSonuc.ilkKez) return;
+    }
+
+    if (seviye == onceki && _hediyeSaglamSeviye == seviye) return;
+
+    var kutlamaVil = 0;
+    try {
+      final eksik = await MascotServis.alinmamisHediyeSeviyeleri(uid, seviye);
+      if (eksik == null) return;
+      for (final s in eksik) {
+        final vil = await MascotServis.seviyeHediyesiniVer(uid, s);
+        if (vil == null) {
+          _kutlamaBirikenVil += kutlamaVil;
+          return;
+        }
+        if (onceki == null || s > onceki) kutlamaVil += vil;
+      }
+    } catch (e) {
+      _kutlamaBirikenVil += kutlamaVil;
+      debugPrint('Seviye hediyesi yazılamadı: $e');
+      return;
+    }
+
     _bilinenSeviye = seviye;
+    _hediyeSaglamSeviye = seviye;
     await prefs.setInt(anahtar, seviye);
-    if (onceki == null || seviye <= onceki || !mounted) return;
-    final vil = await MascotServis.seviyeHediyesiniVer(uid, seviye);
+    if (seviye == onceki) return;
+
+    final dahaYeni = _istenenSeviye != null && _istenenSeviye != seviye;
+    if (dahaYeni) {
+      _kutlamaBirikenVil += kutlamaVil;
+      return;
+    }
+
+    final gosterilecek = _kutlamaBirikenVil + kutlamaVil;
+    _kutlamaBirikenVil = 0;
     if (!mounted) return;
     await VibelAnlaticiPaneli.seviyeKutlamasiGoster(
       context,
       seviye,
-      vil: vil,
+      vil: gosterilecek,
     );
   }
 

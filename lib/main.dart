@@ -16,6 +16,7 @@ import 'firebase_bootstrap.dart';
 import 'google_giris_servis.dart';
 import 'google_profil_tamamlama_page.dart';
 import 'google_sifre_belirle_page.dart';
+import 'hesap_sil_servis.dart';
 import 'kayit_servis.dart';
 import 'login_page.dart';
 import 'reklam_servis.dart';
@@ -234,6 +235,7 @@ class _AuthControlPageState extends State<AuthControlPage> {
 
     // Oturum açık: uygulama kabuğu (responsive FeedPage).
     webShellAuthMi(false);
+    unawaited(HesapSilServis.kalanTemizligiDene(user.uid));
 
     // Aynı uid ile yükleme sürerken çift çağrıyı engelle; aksi halde
     // Google ile yeniden girişte profil/Feed yönünü tekrar çöz.
@@ -267,7 +269,6 @@ class _AuthControlPageState extends State<AuthControlPage> {
           child: FeedPage(key: ValueKey(user.uid)),
         );
       });
-      unawaited(KayitServis.kullaniciAdiGirisEmailiniSenkronla(user.uid));
       unawaited(_oturumArkaplanDogrula(user));
       return;
     }
@@ -426,7 +427,6 @@ class _AuthControlPageState extends State<AuthControlPage> {
     if (profilVar) {
       await KayitServis.profilTamamlandiOnbellegeAl(user.uid);
       unawaited(KayitServis.hassasProfiliAyir(user.uid));
-      unawaited(KayitServis.kullaniciAdiGirisEmailiniSenkronla(user.uid));
       if (SosyalOAuth.sifreEksikMi(user)) {
         return GoogleSifreBelirlePage(
           key: ValueKey('google_sifre_${user.uid}'),

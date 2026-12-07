@@ -1,6 +1,5 @@
 // E-posta/şifre ile giriş ekranı.
 import 'package:myvibel/tek_sefer_navigasyon.dart';
-import 'dart:async';
 
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
@@ -10,13 +9,15 @@ import 'package:myvibel/error_messages.dart';
 import 'package:myvibel/apple_giris_servis.dart';
 import 'package:myvibel/google_giris_servis.dart';
 import 'package:myvibel/register_page.dart';
-import 'package:myvibel/kayit_servis.dart';
 import 'package:myvibel/widgets/apple_giris_butonu.dart';
 import 'package:myvibel/widgets/google_giris_butonu.dart';
 import 'package:myvibel/widgets/vibe_gradient_scaffold.dart';
 import 'package:myvibel/widgets/vibe_marka_baslik.dart';
 import 'package:myvibel/widgets/web_auth_landing.dart';
 import 'package:myvibel/vibe_snackbar.dart';
+
+const _epostaIleGirisMesaji =
+    'Giriş artık e-posta ile yapılıyor. Kullanıcı adın değil, kayıt olduğun e-posta adresini yaz.';
 
 // Ana giriş sayfası
 class VibeHomePage extends StatefulWidget {
@@ -45,13 +46,17 @@ class _VibeHomePageState extends State<VibeHomePage> {
     super.dispose();
   }
 
-  // Firebase ile e-posta veya kullanıcı adı + şifre girişi
+  // Firebase ile e-posta + şifre girişi
   Future<void> girisYap() async {
-    final kimlikGirdi = emailController.text.trim();
+    final email = emailController.text.trim();
     final sifre = sifreController.text.trim();
 
-    if (kimlikGirdi.isEmpty || sifre.isEmpty) {
-      mesajGoster("Lütfen e-posta/kullanıcı adı ve şifre alanlarını doldur.");
+    if (email.isEmpty || sifre.isEmpty) {
+      mesajGoster('Lütfen e-posta ve şifre alanlarını doldur.');
+      return;
+    }
+    if (!email.contains('@')) {
+      mesajGoster(_epostaIleGirisMesaji);
       return;
     }
 
@@ -60,16 +65,10 @@ class _VibeHomePageState extends State<VibeHomePage> {
     });
 
     try {
-      final email = await KayitServis.girisKimliginiCoz(kimlikGirdi);
       await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: email,
         password: sifre,
       );
-
-      final uid = FirebaseAuth.instance.currentUser?.uid;
-      if (uid != null) {
-        unawaited(KayitServis.kullaniciAdiGirisEmailiniSenkronla(uid));
-      }
 
       if (!mounted) return;
 
@@ -84,9 +83,9 @@ class _VibeHomePageState extends State<VibeHomePage> {
           e.code == 'wrong-password' ||
           e.code == 'invalid-credential' ||
           e.code == 'INVALID_LOGIN_CREDENTIALS') {
-        mesaj = "Kullanıcı adı veya şifre hatalı.";
+        mesaj = 'E-posta veya şifre hatalı.';
       } else if (e.code == 'invalid-email') {
-        mesaj = "Geçerli bir e-posta veya kullanıcı adı gir.";
+        mesaj = 'Geçerli bir e-posta adresi gir.';
       } else if (e.code == 'too-many-requests') {
         mesaj = "Çok fazla deneme yapıldı. Biraz sonra tekrar dene.";
       } else if (e.code == 'network-request-failed') {
@@ -205,8 +204,8 @@ class _VibeHomePageState extends State<VibeHomePage> {
                         autocorrect: false,
                         style: TextStyle(color: theme.colorScheme.onSurface),
                         decoration: vibe.alanDekoru(
-                          hint: 'E-posta veya kullanıcı adı',
-                          ikon: Icons.person_outline_rounded,
+                          hint: 'E-posta',
+                          ikon: Icons.alternate_email_rounded,
                         ),
                       ),
                       const SizedBox(height: 16),
@@ -362,10 +361,16 @@ class _SifremiUnuttumDialogState extends State<_SifremiUnuttumDialog> {
   }
 
   Future<void> _gonder() async {
+    final email = _emailController.text.trim();
+    if (!email.contains('@')) {
+      widget.onHata(_epostaIleGirisMesaji);
+      return;
+    }
+
     setState(() => _gonderiliyor = true);
 
     try {
-      await sifreSifirlamaMailiGonder(_emailController.text);
+      await sifreSifirlamaMailiGonder(email);
       if (!mounted) return;
       Navigator.of(context).pop();
       widget.onBasarili();
