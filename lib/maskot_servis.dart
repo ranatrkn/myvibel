@@ -650,29 +650,6 @@ class MascotServis {
     return _clampStat(kayitli - dusus);
   }
 
-  /// Açlıkla düşen enerjiyi senkronu beklemeden gösterir (tokluk gibi).
-  static int _hesaplananEnerji(Map<String, dynamic> robot, int simdiMs) {
-    final kayitli = _clampStat(_int(robot['enerji'], 70));
-    final seviye = _int(robot['seviye'], 1);
-    if (!enerjiAktif(seviye) || _int(robot['uykuBitisMs'], 0) > 0) {
-      return kayitli;
-    }
-    final kopya = Map<String, dynamic>.from(robot);
-    final tokluk = _toklukDususUygula(
-      robot: kopya,
-      simdiMs: simdiMs,
-      uygulamaAcildi: false,
-    );
-    return _aclikEnerjiDususUygula(
-      robot: kopya,
-      simdiMs: simdiMs,
-      enerji: kayitli,
-      tokluk: tokluk.tokluk,
-      seviye: seviye,
-      aclikBaslangicMs: tokluk.aclikBaslangicMs,
-    );
-  }
-
   static String _isimOku(dynamic value) {
     final isim = (value ?? '').toString().trim();
     if (isim.isEmpty || isim == 'Mini Vibe' || isim == 'Rety') {
@@ -734,14 +711,24 @@ class MascotServis {
         : <int>[];
     final simdi = _simdiMs();
 
+    // Ekrandaki tokluk/enerji, uyuYap ve senkronun kullandığı değerle aynı
+    // olmalı. Eski yol (_hesaplananEnerji) uykuBitisMs > 0 ise kayıtlı enerjiyi
+    // döndürüyordu; uyku bitip alan 0'a çekilmediyse (bayat uyku kaydı)
+    // _zamanGuncelle uykuda dolan enerjiyi hesaplayıp 100'e çıkarabiliyor.
+    // Ekran boş bar + "Uyu" gösterirken uyutma "henüz uykulu değil" diyordu.
+    // Bu yüzden gösterim de _zamanGuncelle'nin kopyası üzerinde hesaplanır.
+    // Yumurtaya dönüş burada uygulanmaz (yalnız senkron yazar).
+    final gorunen = Map<String, dynamic>.from(map);
+    _zamanGuncelle(gorunen, simdi, aclikOlumuUygula: false);
+
     return MascotDurum(
       isim: _isimOku(map['isim']),
-      seviye: _int(map['seviye'], 1),
-      gelisimPuani: _int(map['gelisimPuani'], 0),
+      seviye: _int(gorunen['seviye'], 1),
+      gelisimPuani: _int(gorunen['gelisimPuani'], 0),
       etkilesimPuani: _int(map['etkilesimPuani'], 0),
-      tokluk: _hesaplananTokluk(map, simdi),
-      enerji: _hesaplananEnerji(map, simdi),
-      mutluluk: _clampStat(_int(map['mutluluk'], 65)),
+      tokluk: _clampStat(_int(gorunen['tokluk'], 80)),
+      enerji: _clampStat(_int(gorunen['enerji'], 70)),
+      mutluluk: _clampStat(_int(gorunen['mutluluk'], 65)),
       sonBakim: sonBakim,
       kazanilanSeviyeOdulleri: oduller,
       uykuBitisMs: _int(map['uykuBitisMs'], 0),
