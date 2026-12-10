@@ -1,13 +1,16 @@
 // İlk açılış anlatıcısı ve sürüm güncelleme paneli.
 import 'dart:async';
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
-import 'package:lottie/lottie.dart';
 import 'package:myvibel/app_theme.dart';
 import 'package:myvibel/legal_pages.dart';
 import 'package:myvibel/maskot_servis.dart';
+import 'package:myvibel/rety_renk.dart';
 import 'package:myvibel/widgets/mascot_lottie_cache.dart';
 import 'package:myvibel/widgets/maskot_lottie_view.dart';
+import 'package:myvibel/widgets/seviye_animasyon_katmani.dart';
 import 'package:myvibel/widgets/web_shell.dart';
 import 'package:myvibel/yasal_icerik.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -50,71 +53,128 @@ class VibelAnlaticiPaneli {
     BuildContext context,
     int seviye, {
     required int vil,
+    RetyRenk renk = RetyRenk.varsayilan,
   }) async {
     final aciklama = MascotServis.seviyeOdulAciklamasi(seviye);
-    final metin = aciklama ??
-        (seviye < MascotServis.toklukAcilisSeviyesi
-            ? 'Kabuğun güçleniyor.'
-            : '');
+    final metin = aciklama ?? MascotServis.yumurtaSeviyeMetni(seviye) ?? '';
+    final evrim = SeviyeFazi.evrim(seviye);
+    if (vil > 0) {
+      // Kutlama (+ varsa evrim geçişi) tek tam ekran katmanda, bulanık arka planla.
+      await SeviyeAnimasyonKatmani.goster(
+        context,
+        seviye: seviye,
+        fazlar: [SeviyeFazi.kutlama(vil: vil), if (evrim != null) evrim],
+        renk: renk,
+      );
+      return;
+    }
     final gecis = MascotLottieView.seviyeGecisAsset(seviye);
     if (gecis != null) unawaited(MascotLottieCache.yukle(gecis));
     await showDialog<void>(
       context: context,
-      builder: (_) => _SeviyeKutlamaDiyalog(
-        seviye: seviye,
-        metin: metin,
-        vil: vil,
-      ),
+      builder: (_) =>
+          _SeviyeKutlamaDiyalog(seviye: seviye, metin: metin, renk: renk),
     );
-    if (gecis == null || !context.mounted) return;
-    await Future<void>.delayed(const Duration(milliseconds: 900));
+    if (evrim == null || !context.mounted) return;
+    await Future<void>.delayed(const Duration(milliseconds: 400));
     if (!context.mounted) return;
-    await Navigator.of(context).push<void>(
-      PageRouteBuilder<void>(
-        opaque: false,
-        barrierColor: Colors.transparent,
-        transitionDuration: const Duration(milliseconds: 280),
-        pageBuilder: (_, __, ___) => _GecisPerdesi(asset: gecis, seviye: seviye),
-        transitionsBuilder: (_, animasyon, __, child) =>
-            FadeTransition(opacity: animasyon, child: child),
-      ),
+    await SeviyeAnimasyonKatmani.goster(
+      context,
+      seviye: seviye,
+      fazlar: [evrim],
+      renk: renk,
     );
+  }
+
+  /// Yalnız `--dart-define=VIBEL_KATMAN_DEMO=...` ile derlenen demo
+  /// sürümlerde çalışır; normal sürümde (sabit boş) hiç kod üretilmez.
+  /// Değer virgüllü liste olabilir: `6,11,21,k`. Sayı = o seviyenin evrim
+  /// geçişi (geçişi yoksa kutlama), `k` = yalnız kutlama. Sırayla oynar:
+  /// önceki katman kapanınca ~1,5 sn bekleyip sıradaki başlar.
+  /// Renk, kullanıcının kendi Vibel rengidir.
+  static const katmanDemo = String.fromEnvironment('VIBEL_KATMAN_DEMO');
+
+  /// Virgülle ayrılmış demo adımları (boşluklar ve boş parçalar atılır).
+  static List<String> katmanDemoAdimlari(String ham) => ham
+      .split(',')
+      .map((e) => e.trim().toLowerCase())
+      .where((e) => e.isNotEmpty)
+      .toList();
+
+  /// Kullanıcının Vibel rengi (users/{uid}.robot.renk). Okunamazsa varsayılan.
+  static Future<RetyRenk> _vibelRengi() async {
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return RetyRenk.varsayilan;
+      final snap = await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .get()
+          .timeout(const Duration(seconds: 6));
+      return MascotServis.tryParse(snap.data()?['robot'])?.renk ??
+          RetyRenk.varsayilan;
+    } catch (e) {
+      debugPrint('Demo Vibel rengi okunamadı: $e');
+      return RetyRenk.varsayilan;
+    }
+  }
+
+  static Future<void> _demoAdimOynat(
+    BuildContext context,
+    String adim,
+    RetyRenk renk,
+  ) async {
+    if (adim == 'k') {
+      await SeviyeAnimasyonKatmani.goster(
+        context,
+        seviye: 6,
+        fazlar: [const SeviyeFazi.kutlama(vil: 7)],
+        renk: renk,
+      );
+      return;
+    }
+    final seviye = int.tryParse(adim);
+    if (seviye == null) return;
+    final evrim = SeviyeFazi.evrim(seviye);
+    await SeviyeAnimasyonKatmani.goster(
+      context,
+      seviye: seviye,
+      fazlar: [evrim ?? const SeviyeFazi.kutlama(vil: 7)],
+      renk: renk,
+    );
+  }
+
+  static Future<void> katmanDemoTetikle(BuildContext context) async {
+    final adimlar = katmanDemoAdimlari(katmanDemo);
+    if (adimlar.isEmpty) return;
+    await Future<void>.delayed(const Duration(seconds: 4));
+    if (!context.mounted) return;
+    final renk = await _vibelRengi();
+    for (var i = 0; i < adimlar.length; i++) {
+      if (!context.mounted) return;
+      await _demoAdimOynat(context, adimlar[i], renk);
+      if (i < adimlar.length - 1) {
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+      }
+    }
   }
 }
 
-class _SeviyeKutlamaDiyalog extends StatefulWidget {
+class _SeviyeKutlamaDiyalog extends StatelessWidget {
   const _SeviyeKutlamaDiyalog({
     required this.seviye,
     required this.metin,
-    required this.vil,
+    required this.renk,
   });
 
   final int seviye;
   final String metin;
-  final int vil;
-
-  @override
-  State<_SeviyeKutlamaDiyalog> createState() => _SeviyeKutlamaDiyalogState();
-}
-
-class _SeviyeKutlamaDiyalogState extends State<_SeviyeKutlamaDiyalog> {
-  var _kapandi = false;
-
-  void _kapat() {
-    if (_kapandi || !mounted) return;
-    _kapandi = true;
-    Navigator.of(context).pop();
-  }
+  final RetyRenk renk;
 
   @override
   Widget build(BuildContext context) {
-    final seviye = widget.seviye;
-    final metin = widget.metin;
-    final vil = widget.vil;
     final vibe = context.vibe;
     final theme = Theme.of(context);
-    final gecis = MascotLottieView.seviyeGecisAsset(seviye);
-    final odulAnimasyonu = vil > 0;
     final yukseklik = MediaQuery.sizeOf(context).height * 0.86;
     return Dialog(
       backgroundColor: theme.dialogBackgroundColor,
@@ -129,346 +189,46 @@ class _SeviyeKutlamaDiyalogState extends State<_SeviyeKutlamaDiyalog> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (odulAnimasyonu)
-                _KutlamaSahnesi(
-                  seviye: seviye,
-                  vil: vil,
-                  onBitti: gecis == null ? null : _kapat,
-                )
-              else ...[
-                MascotLottieView(
-                  seviye: seviye,
-                  width: 96,
-                  height: 96,
-                  tamEkranAc: false,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Seviye $seviye!',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: theme.colorScheme.onSurface,
-                    fontSize: 20,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ],
-              if (vil == 0 && metin.isNotEmpty) ...[
+              MascotLottieView(
+                seviye: seviye,
+                renk: renk,
+                width: 96,
+                height: 96,
+                tamEkranAc: false,
+              ),
               const SizedBox(height: 8),
               Text(
-                metin,
+                'Seviye $seviye!',
                 textAlign: TextAlign.center,
                 style: TextStyle(
-                  color: vibe.mutedText,
-                  height: 1.45,
-                  fontSize: 14,
+                  color: theme.colorScheme.onSurface,
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
+              if (metin.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Text(
+                  metin,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: vibe.mutedText,
+                    height: 1.45,
+                    fontSize: 14,
+                  ),
+                ),
               ],
               const SizedBox(height: 16),
               Align(
                 alignment: Alignment.centerRight,
                 child: FilledButton(
-                  onPressed: _kapat,
+                  onPressed: () => Navigator.of(context).pop(),
                   child: const Text('Harika!'),
                 ),
               ),
             ],
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _KutlamaSahnesi extends StatefulWidget {
-  const _KutlamaSahnesi({
-    required this.seviye,
-    required this.vil,
-    this.onBitti,
-  });
-
-  final int seviye;
-  final int vil;
-  final VoidCallback? onBitti;
-
-  @override
-  State<_KutlamaSahnesi> createState() => _KutlamaSahnesiState();
-}
-
-class _KutlamaSahnesiState extends State<_KutlamaSahnesi> {
-  @override
-  Widget build(BuildContext context) {
-    const boyut = 280.0;
-    return SizedBox(
-      width: boyut,
-      height: boyut,
-      child: Stack(
-        alignment: Alignment.center,
-        children: [
-          _SeviyeGecisAnimasyonu(
-            asset: MascotLottieView.kutlamaAsset,
-            seviye: widget.seviye,
-            boyut: boyut,
-            onBitti: widget.onBitti,
-          ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Image.asset(
-                'assets/icon/vil.png',
-                width: 42,
-                height: 42,
-                filterQuality: FilterQuality.medium,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                '${widget.vil}',
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  height: 1,
-                  shadows: [
-                    Shadow(color: Color(0xE61A002E), blurRadius: 8),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const Align(
-            alignment: Alignment(0, -0.72),
-            child: _YeniSeviyeKurdele(),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _YeniSeviyeKurdele extends StatelessWidget {
-  const _YeniSeviyeKurdele();
-
-  @override
-  Widget build(BuildContext context) {
-    return const CustomPaint(
-      painter: _KurdelePainter(),
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(26, 7, 26, 11),
-        child: Text(
-          'Yeni Seviye',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: 15,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.3,
-            height: 1,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _KurdelePainter extends CustomPainter {
-  const _KurdelePainter();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final govde = Path()
-      ..moveTo(11, 1)
-      ..lineTo(size.width - 11, 1)
-      ..lineTo(size.width, size.height * 0.46)
-      ..lineTo(size.width - 11, size.height - 7)
-      ..lineTo(11, size.height - 7)
-      ..lineTo(0, size.height * 0.46)
-      ..close();
-    canvas.drawShadow(govde, const Color(0xFF3A0008), 5, false);
-    canvas.drawPath(
-      govde,
-      Paint()
-        ..shader = const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFFB11E2C), Color(0xFF7A0C18), Color(0xFF4C000C)],
-        ).createShader(Offset.zero & size),
-    );
-    final cizgi = Paint()
-      ..color = const Color(0x66FFFFFF)
-      ..strokeWidth = 1;
-    canvas.drawLine(const Offset(16, 4), Offset(size.width - 16, 4), cizgi);
-    final kuyruk = Paint()..color = const Color(0xFF3A0008);
-    canvas.drawPath(
-      Path()
-        ..moveTo(8, size.height - 7)
-        ..lineTo(18, size.height - 7)
-        ..lineTo(8, size.height)
-        ..close(),
-      kuyruk,
-    );
-    canvas.drawPath(
-      Path()
-        ..moveTo(size.width - 8, size.height - 7)
-        ..lineTo(size.width - 18, size.height - 7)
-        ..lineTo(size.width - 8, size.height)
-        ..close(),
-      kuyruk,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _GecisPerdesi extends StatefulWidget {
-  const _GecisPerdesi({required this.asset, required this.seviye});
-
-  final String asset;
-  final int seviye;
-
-  @override
-  State<_GecisPerdesi> createState() => _GecisPerdesiState();
-}
-
-class _GecisPerdesiState extends State<_GecisPerdesi> {
-  var _kapandi = false;
-
-  void _kapat() {
-    if (_kapandi || !mounted) return;
-    _kapandi = true;
-    Navigator.of(context).pop();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final kisa = MediaQuery.sizeOf(context).shortestSide;
-    return Material(
-      color: Colors.black.withOpacity(0.45),
-      child: SafeArea(
-        child: Stack(
-          children: [
-            Center(
-              child: _SeviyeGecisAnimasyonu(
-                asset: widget.asset,
-                seviye: widget.seviye,
-                boyut: kisa * 0.72,
-                onBitti: _kapat,
-              ),
-            ),
-            Positioned(
-              top: 8,
-              right: 8,
-              child: IconButton(
-                tooltip: 'Kapat',
-                onPressed: _kapat,
-                icon: const Icon(
-                  Icons.close_rounded,
-                  color: Colors.white,
-                  size: 30,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _SeviyeGecisAnimasyonu extends StatefulWidget {
-  const _SeviyeGecisAnimasyonu({
-    required this.asset,
-    required this.seviye,
-    this.boyut = 260,
-    this.onBitti,
-  });
-
-  final String asset;
-  final int seviye;
-  final double boyut;
-  final VoidCallback? onBitti;
-
-  @override
-  State<_SeviyeGecisAnimasyonu> createState() => _SeviyeGecisAnimasyonuState();
-}
-
-class _SeviyeGecisAnimasyonuState extends State<_SeviyeGecisAnimasyonu>
-    with SingleTickerProviderStateMixin {
-  LottieComposition? _composition;
-  var _hata = false;
-  var _bitti = false;
-  late final AnimationController _kontrol = AnimationController(vsync: this);
-
-  @override
-  void initState() {
-    super.initState();
-    _kontrol.addStatusListener((durum) {
-      if (durum != AnimationStatus.completed || _bitti) return;
-      _bitti = true;
-      widget.onBitti?.call();
-    });
-    unawaited(_yukle());
-  }
-
-  @override
-  void dispose() {
-    _kontrol.stop();
-    _kontrol.dispose();
-    super.dispose();
-  }
-
-  Future<void> _yukle() async {
-    try {
-      final composition = await MascotLottieCache.yukle(widget.asset);
-      if (!mounted) return;
-      _kontrol.duration = composition.duration;
-      setState(() => _composition = composition);
-      _kontrol.forward();
-    } catch (e) {
-      debugPrint('Seviye geçiş animasyonu yüklenemedi: $e');
-      if (mounted) setState(() => _hata = true);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final composition = _composition;
-    if (composition != null) {
-      return SizedBox(
-        width: widget.boyut,
-        height: widget.boyut,
-        child: Lottie(
-          composition: composition,
-          controller: _kontrol,
-          fit: BoxFit.contain,
-        ),
-      );
-    }
-    return SizedBox(
-      width: widget.boyut,
-      height: widget.boyut,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          MascotLottieView(
-            seviye: widget.seviye,
-            width: 96,
-            height: 96,
-            tamEkranAc: false,
-          ),
-          if (_hata) ...[
-            const SizedBox(height: 8),
-            Text(
-              'Seviye ${widget.seviye}!',
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurface,
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-          ],
-        ],
       ),
     );
   }

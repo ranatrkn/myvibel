@@ -932,6 +932,10 @@ class ProfilePageState extends State<ProfilePage> {
     RetyRenk renk = RetyRenk.varsayilan,
   }) {
     bool hesapGizli = baslangicHesapGizli;
+    // Modal sheet route'u YasHesapKapsayici'yi göremez; değeri sayfanın
+    // context'inden sheet açılmadan önce oku.
+    final cocukHesabi =
+        YasHesapKontrol.maybeOf(context)?.cocukHesabi == true;
 
     // Arka plan builder içinde: sayfadaki tema anahtarı açıkken de renk güncellensin.
     showModalBottomSheet(
@@ -998,8 +1002,7 @@ class ProfilePageState extends State<ProfilePage> {
                           },
                         ),
                       ),
-                      if (YasHesapKontrol.maybeOf(context)?.cocukHesabi !=
-                          true)
+                      if (!cocukHesabi)
                         SwitchListTile(
                           secondary: Icon(Icons.lock_outline,
                               color: sheetVibe.mutedText),
@@ -1021,8 +1024,7 @@ class ProfilePageState extends State<ProfilePage> {
                             }
                           },
                         ),
-                      if (YasHesapKontrol.maybeOf(context)?.cocukHesabi ==
-                          true)
+                      if (cocukHesabi)
                         ListTile(
                           leading: Icon(Icons.family_restroom,
                               color: sheetVibe.mutedText),
@@ -1036,8 +1038,14 @@ class ProfilePageState extends State<ProfilePage> {
                                 color: sheetVibe.mutedText, fontSize: 12),
                           ),
                           onTap: () {
+                            // Ayarlar sheet'i kapanınca içindeki context
+                            // sökülür; ebeveyn panelini kök navigator
+                            // context'iyle aç (kapanan sheet'e bağlanmasın).
+                            final kokContext =
+                                Navigator.of(sheetContext, rootNavigator: true)
+                                    .context;
                             Navigator.pop(sheetContext);
-                            unawaited(ebeveynAyarPaneliniAc(context));
+                            unawaited(ebeveynAyarPaneliniAc(kokContext));
                           },
                         ),
                       if (seviye != null && seviye >= 5)

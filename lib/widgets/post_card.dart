@@ -317,13 +317,16 @@ class _PostCardState extends State<PostCard> {
   bool get _alintiYapilabilir =>
       !widget.ownerHesapGizli && widget.userId.isNotEmpty;
 
-  // Gönderiyi DM ile ilet
+  // Gönderiyi paylaşım panelinden ilet
   Future<void> _gonderiyiIlet() async {
+    final cocuk = YasHesapKontrol.maybeOf(context)?.cocukHesabi == true;
     await gonderiIletPaneliniGoster(
       context: context,
       postId: widget.postId,
       postMetin: widget.metin,
       postKullaniciAdi: widget.kullaniciAdi,
+      ownerHesapGizli: widget.ownerHesapGizli,
+      cocukHesabi: cocuk,
     );
   }
 
@@ -411,44 +414,44 @@ class _PostCardState extends State<PostCard> {
             trailing: maestroButton(
               label: MaestroSemantics.gonderiMenusu,
               child: PopupMenuButton<String>(
-                    tooltip: MaestroSemantics.gonderiMenusu,
-                    padding: const EdgeInsets.all(8),
-                    icon: Icon(VibeIkon.menu, color: vibe.mutedText),
-                    onSelected: (value) {
-                      if (value == "report_post") {
-                        _postuSikayetEt();
-                      } else if (value == "block_user") {
-                        _kullaniciyiEngelle();
-                      } else if (value == "share_post") {
-                        _gonderiyiIlet();
-                      } else if (value == "quote_post") {
-                        _gonderiyiAlintila();
-                      }
-                    },
-                    itemBuilder: (context) => [
-                      if (_alintiYapilabilir)
-                        const PopupMenuItem(
-                          value: "quote_post",
-                          child: Text("Alıntıla"),
-                        ),
-                      if (YasHesapKontrol.maybeOf(context)?.mesajAcik == true)
-                        const PopupMenuItem(
-                          value: "share_post",
-                          child: Text("Gönderiyi İlet"),
-                        ),
-                      // Başkasının gönderisinde şikayet/engel seçenekleri
-                      if (widget.postOwnerId != widget.userId) ...[
-                        const PopupMenuItem(
-                          value: "report_post",
-                          child: Text("Gönderiyi Şikayet Et"),
-                        ),
-                        const PopupMenuItem(
-                          value: "block_user",
-                          child: Text("Kullanıcıyı Engelle"),
-                        ),
-                      ],
-                    ],
-                  ),
+                tooltip: MaestroSemantics.gonderiMenusu,
+                padding: const EdgeInsets.all(8),
+                icon: Icon(VibeIkon.menu, color: vibe.mutedText),
+                onSelected: (value) {
+                  if (value == "report_post") {
+                    _postuSikayetEt();
+                  } else if (value == "block_user") {
+                    _kullaniciyiEngelle();
+                  } else if (value == "share_post") {
+                    _gonderiyiIlet();
+                  } else if (value == "quote_post") {
+                    _gonderiyiAlintila();
+                  }
+                },
+                itemBuilder: (context) => [
+                  if (_alintiYapilabilir)
+                    const PopupMenuItem(
+                      value: "quote_post",
+                      child: Text("Alıntıla"),
+                    ),
+                  if (YasHesapKontrol.maybeOf(context)?.mesajAcik == true)
+                    const PopupMenuItem(
+                      value: "share_post",
+                      child: Text("Gönderiyi İlet"),
+                    ),
+                  // Başkasının gönderisinde şikayet/engel seçenekleri
+                  if (widget.postOwnerId != widget.userId) ...[
+                    const PopupMenuItem(
+                      value: "report_post",
+                      child: Text("Gönderiyi Şikayet Et"),
+                    ),
+                    const PopupMenuItem(
+                      value: "block_user",
+                      child: Text("Kullanıcıyı Engelle"),
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
           // Gönderi metni (hashtag ve mention destekli)
@@ -489,105 +492,127 @@ class _PostCardState extends State<PostCard> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
-                maestroButton(
-                  label: MaestroSemantics.gonderiyiBegen,
-                  onTap: begeniyiDegistir,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(28),
+                  maestroButton(
+                    label: MaestroSemantics.gonderiyiBegen,
                     onTap: begeniyiDegistir,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 10,
-                      ),
-                      child: Icon(
-                        _begeni.begenildi ? VibeIkon.begeni : VibeIkon.begeniBos,
-                        color: VibeAppTheme.accent,
-                        size: 26,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(28),
+                      onTap: begeniyiDegistir,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 10,
+                        ),
+                        child: Icon(
+                          _begeni.begenildi
+                              ? VibeIkon.begeni
+                              : VibeIkon.begeniBos,
+                          color: VibeAppTheme.accent,
+                          size: 26,
+                        ),
                       ),
                     ),
                   ),
-                ),
-                maestroButton(
-                  label: widget.userId == widget.postOwnerId
-                      ? MaestroSemantics.begenenleriGoster
-                      : MaestroSemantics.gonderiyiBegen,
-                  onTap: widget.userId == widget.postOwnerId
-                      ? () => begenenlerPaneliniAc(
-                            context,
-                            postId: widget.postId,
-                          )
-                      : begeniyiDegistir,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(28),
+                  maestroButton(
+                    label: widget.userId == widget.postOwnerId
+                        ? MaestroSemantics.begenenleriGoster
+                        : MaestroSemantics.gonderiyiBegen,
                     onTap: widget.userId == widget.postOwnerId
                         ? () => begenenlerPaneliniAc(
                               context,
                               postId: widget.postId,
                             )
                         : begeniyiDegistir,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 10,
-                      ),
-                      child: Text(
-                        "${_begeni.begeniSayisi}",
-                        style: TextStyle(
-                          color: vibe.mutedText,
-                          fontSize: 14,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(28),
+                      onTap: widget.userId == widget.postOwnerId
+                          ? () => begenenlerPaneliniAc(
+                                context,
+                                postId: widget.postId,
+                              )
+                          : begeniyiDegistir,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 10,
+                        ),
+                        child: Text(
+                          "${_begeni.begeniSayisi}",
+                          style: TextStyle(
+                            color: vibe.mutedText,
+                            fontSize: 14,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                const SizedBox(width: 18),
-                maestroButton(
-                  label: MaestroSemantics.yorumlariAc,
-                  onTap: yorumPaneliniAc,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(28),
+                  const SizedBox(width: 18),
+                  maestroButton(
+                    label: MaestroSemantics.yorumlariAc,
                     onTap: yorumPaneliniAc,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 10,
-                      ),
-                      child: Row(
-                        children: [
-                          Icon(
-                            VibeIkon.yorum,
-                            color: vibe.mutedText,
-                            size: 24,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            "$yorumSayisi",
-                            style: TextStyle(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(28),
+                      onTap: yorumPaneliniAc,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              VibeIkon.yorum,
                               color: vibe.mutedText,
-                              fontSize: 14,
+                              size: 24,
                             ),
-                          ),
-                        ],
+                            const SizedBox(width: 6),
+                            Text(
+                              "$yorumSayisi",
+                              style: TextStyle(
+                                color: vibe.mutedText,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
-                if (_alintiYapilabilir) ...[
-                  const SizedBox(width: 8),
+                  if (_alintiYapilabilir) ...[
+                    const SizedBox(width: 8),
+                    maestroButton(
+                      label: MaestroSemantics.gonderiyiAlintila,
+                      onTap: _gonderiyiAlintila,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(28),
+                        onTap: _gonderiyiAlintila,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 10,
+                          ),
+                          child: Icon(
+                            VibeIkon.alinti,
+                            color: vibe.mutedText,
+                            size: 24,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   maestroButton(
-                    label: MaestroSemantics.gonderiyiAlintila,
-                    onTap: _gonderiyiAlintila,
+                    label: MaestroSemantics.gonderiyiIlet,
+                    onTap: _gonderiyiIlet,
                     child: InkWell(
                       borderRadius: BorderRadius.circular(28),
-                      onTap: _gonderiyiAlintila,
+                      onTap: _gonderiyiIlet,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
                           vertical: 10,
                         ),
                         child: Icon(
-                          VibeIkon.alinti,
+                          VibeIkon.ilet,
                           color: vibe.mutedText,
                           size: 24,
                         ),
@@ -595,27 +620,7 @@ class _PostCardState extends State<PostCard> {
                     ),
                   ),
                 ],
-                maestroButton(
-                  label: MaestroSemantics.gonderiyiIlet,
-                  onTap: _gonderiyiIlet,
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(28),
-                    onTap: _gonderiyiIlet,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                        vertical: 10,
-                      ),
-                      child: Icon(
-                        VibeIkon.ilet,
-                        color: vibe.mutedText,
-                        size: 24,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
+              ),
             ),
           ),
         ],

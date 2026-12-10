@@ -54,7 +54,7 @@ class YasalIcerik {
     '15 yaşından küçükler MyVibel’i kullanamaz.',
     '15–17 yaşındaki hesaplar her zaman gizlidir; mesajlaşma, reklam ve kişi önerisi kapalıdır.',
     'Yetişkin kullanıcılar 15–17 yaşındaki bir kullanıcıya özel mesaj gönderemez.',
-    'Ebeveynler cihazda günlük süre sınırı (varsayılan 90 dakika) ve PIN belirleyebilir.',
+    'Ebeveynler günlük süre sınırı (varsayılan 90 dakika) ve PIN belirleyebilir; bunlar sunucuda saklanır.',
     'Kimlik numarası veya kimlik fotoğrafı istenmez; yaş, kayıtta seçilen doğum tarihine göre belirlenir.',
     'Kararlara Destek formundan itiraz edilebilir; itirazları bir kişi inceler.',
   ];
@@ -206,7 +206,7 @@ $uygulamaAdi; metin gönderi, yorum, beğeni ve alıntı ile sosyal paylaşım, 
 
 3. Yaş sınırı
 15 yaşını doldurmadıysan $uygulamaAdi’i kullanamazsın. Kayıtta doğum tarihin sorulur ve 15 yaş kontrolü yapılır; bu, resmi kimlik veya e-Devlet doğrulaması değildir.
-15–17 yaşındaki hesaplar gizlidir; mesajlaşma, akış reklamı, kişi önerisi ve otomatik sonsuz kaydırma kapalıdır. Cihazda ebeveyn için günlük süre sınırı (varsayılan 90 dakika) ve PIN vardır. Bu kısıtlar 18 yaşında kalkar. Ayrıntı: https://myvibel.com/cocuk-guvenligi.html
+15–17 yaşındaki hesaplar gizlidir; mesajlaşma, akış reklamı, kişi önerisi ve otomatik sonsuz kaydırma kapalıdır. Ebeveyn için günlük süre sınırı (varsayılan 90 dakika) ve PIN vardır; bunlar sunucuda saklanır. Bu kısıtlar 18 yaşında kalkar. Ayrıntı: https://myvibel.com/cocuk-guvenligi.html
 Yaş veya hesap kararına destek formundan itiraz edebilirsin.
 
 4. Yasak olanlar
@@ -301,7 +301,7 @@ Bu metin, 5651 sayılı Kanun ve 10 Ekim 2026 tarihli yaş doğrulama düzenleme
 • Gerçek parayla satın alma yoktur; bu yüzden harcama onayı gerekmez.
 
 3. Ebeveyn araçları
-Cihazda günlük kullanım süresi sınırı (varsayılan 90 dakika) ve isteğe bağlı ebeveyn PIN’i vardır. PIN ile süre değiştirilebilir veya günlük süre dolduğunda ek süre verilebilir. Bu araçlar, ebeveyne çocuğun yazışmalarını okuma imkânı vermez.
+Sunucuda saklanan günlük kullanım süresi sınırı (varsayılan 90 dakika) ve isteğe bağlı ebeveyn PIN’i vardır. PIN ile süre değiştirilebilir veya günlük süre dolduğunda ek süre verilebilir. Bu araçlar, ebeveyne çocuğun yazışmalarını okuma imkânı vermez.
 
 4. İtiraz
 Yaş, hesap kilidi, süre sınırı veya kısıtlı hesapla ilgili itiraz: Profil → Destek ve Geri Bildirim → «Yaş / hesap itirazı». İtiraz ücretsizdir; otomatik olarak reddedilmez, bir kişi inceler.
@@ -313,7 +313,7 @@ Resmi yaş doğrulaması, kılavuzu yayımlandığında eklenecektir. Bu sürüm
 Çocukların cinsel istismarı, çocukların cinsel görüntüleri veya çocukları hedef alan taciz içeren her türlü içerik yasaktır. Böyle bir içerik tespit edilir veya şikayet edilirse hemen erişime kapatılır, hesap kapatılabilir ve kanunun zorunlu kıldığı resmi kurumlara bildirilir. 15–17 yaşındaki hesaplarda özel mesaj kapalı olduğu için yetişkin bir kullanıcı bu hesaplara özel mesaj gönderemez.
 
 7. Toplanan verilerin sınırlanması
-Kısıtlı hesaplarda reklam kimliği oluşturulmaz ve reklam isteği gönderilmez. Kişi ve bahsetme önerisi üretilmez. Ebeveyn PIN’i ve süre sayacı yalnızca cihazda tutulur; ebeveyne çocuğun gönderilerini veya etkileşimlerini gösteren bir izleme paneli yoktur.
+Kısıtlı hesaplarda reklam kimliği oluşturulmaz ve reklam isteği gönderilmez. Kişi ve bahsetme önerisi üretilmez. Ebeveyn PIN’i ve süre sayacı sunucuda saklanır; ebeveyne çocuğun gönderilerini veya etkileşimlerini gösteren bir izleme paneli yoktur.
 
 Güncelleme: $guncellemeTarihi. Sürüm $surum.
 ''';

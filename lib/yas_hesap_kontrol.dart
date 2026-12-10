@@ -44,8 +44,23 @@ class YasHesapKontrol extends ChangeNotifier {
 
   bool get sonsuzKaydirmaAcik => !cocukHesabi && !yasAlti;
 
+  /// Ağaçta kapsayıcı yoksa (modal sheet, dialog, kök navigator'a push edilen
+  /// sayfa) etkin kapsayıcının kontrolüne düşer. Modal route'lar Navigator'ın
+  /// overlay'inde, YasHesapKapsayici'nin altında değil üstünde kardeş olur.
   static YasHesapKontrol? maybeOf(BuildContext context) =>
-      context.dependOnInheritedWidgetOfExactType<_YasHesapScope>()?.kontrol;
+      context.dependOnInheritedWidgetOfExactType<_YasHesapScope>()?.kontrol ??
+      _aktif;
+
+  static YasHesapKontrol? _aktif;
+
+  /// Testler için: yaş kapsamını ağaç dışından (ör. modal route) sağlamak.
+  @visibleForTesting
+  static set aktifTestIcin(YasHesapKontrol? kontrol) => _aktif = kontrol;
+
+  /// Testler için: doğum tarihi verilmiş bir kontrol üretir.
+  @visibleForTesting
+  static YasHesapKontrol testIcin(DateTime? dogum) =>
+      YasHesapKontrol._().._dogum = dogum;
 
   static YasHesapKontrol of(BuildContext context) {
     final k = maybeOf(context);
@@ -71,6 +86,7 @@ class _YasHesapKapsayiciState extends State<YasHesapKapsayici> {
   @override
   void initState() {
     super.initState();
+    YasHesapKontrol._aktif = _kontrol;
     final uid = FirebaseAuth.instance.currentUser?.uid;
     if (uid != null) {
       unawaited(_onbellektenYukle(uid));
@@ -80,6 +96,9 @@ class _YasHesapKapsayiciState extends State<YasHesapKapsayici> {
 
   @override
   void dispose() {
+    if (identical(YasHesapKontrol._aktif, _kontrol)) {
+      YasHesapKontrol._aktif = null;
+    }
     _abonelik?.cancel();
     unawaited(EkranKoruma.ayarla(false));
     super.dispose();
@@ -179,6 +198,23 @@ class _YasHesapScope extends InheritedNotifier<YasHesapKontrol> {
   }) : super(notifier: kontrol);
 
   YasHesapKontrol get kontrol => notifier!;
+}
+
+/// Testler için: verilen kontrolü alt ağaca InheritedNotifier olarak sağlar.
+@visibleForTesting
+class YasHesapTestKapsayici extends StatelessWidget {
+  const YasHesapTestKapsayici({
+    super.key,
+    required this.kontrol,
+    required this.child,
+  });
+
+  final YasHesapKontrol kontrol;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      _YasHesapScope(kontrol: kontrol, child: child);
 }
 
 class _YasAltiEngelSayfasi extends StatelessWidget {

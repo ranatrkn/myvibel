@@ -1016,6 +1016,23 @@ class MascotServis {
     mutlulukAcilisSeviyesi,
   ];
 
+  /// Yumurta içi seviye atlama (1→2 … 4→5). Kutlama, ulaşılan seviyeyi alır.
+  /// 5→6 ve sonrası [seviyeOdulAciklamasi] yolundadır.
+  static String? yumurtaSeviyeMetni(int seviye) {
+    switch (seviye) {
+      case 2:
+        return 'Yumurtam çatlamaya başladı!';
+      case 3:
+        return 'Yumurtam biraz daha çatladı!';
+      case 4:
+        return 'Çatlaklar büyüyor, içeriden sesler geliyor!';
+      case 5:
+        return 'Kabuğum neredeyse kırıldı!';
+      default:
+        return null;
+    }
+  }
+
   static String? seviyeOdulAciklamasi(int seviye) {
     switch (seviye) {
       case toklukAcilisSeviyesi:

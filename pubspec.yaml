@@ -51,6 +51,7 @@ dependencies:
   crypto: ^3.0.3
   http: ^1.2.2
   google_mobile_ads: ^5.2.0
+  audioplayers: 5.2.1
 
 
 
@@ -96,6 +97,7 @@ flutter:
     - assets/avatars/
     - assets/badges/
     - assets/icon/
+    - assets/sounds/
 
   fonts:
     - family: Outfit

@@ -12,6 +12,7 @@ import 'app_theme.dart';
 import 'auth_eposta.dart';
 import 'email_dogrulama_page.dart';
 import 'feed_page.dart';
+import 'gonderi_linki.dart';
 import 'firebase_bootstrap.dart';
 import 'google_giris_servis.dart';
 import 'google_profil_tamamlama_page.dart';
@@ -30,6 +31,7 @@ late final ThemeController themeController;
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  GonderiLinkKuyrugu.yakala(Uri.base);
   // Release web'de gri boş ekran yerine hatayı göster.
   if (kIsWeb) {
     ErrorWidget.builder = (FlutterErrorDetails details) {

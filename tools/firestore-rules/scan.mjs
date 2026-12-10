@@ -1685,6 +1685,320 @@ await dene('ebeveyn-taze-yanlis', 'izin', async () => {
   await assertSucceeds(batch.commit());
 });
 
+
+await dene('ebeveyn-yanlis-pin-basari-sekli-red', 'red', async () => {
+  await env.clearFirestore();
+  const tohum = pinliAyar();
+  await ebeveynTohum('alice', tohum.ayar, tohum.pin);
+  const simdi = Date.now();
+  const batch = writeBatch(db('alice'));
+  batch.set(doc(db('alice'), 'users', 'alice', 'private', 'ebeveynDeneme'), denemeTahmin('0000'));
+  batch.update(doc(db('alice'), 'users', 'alice', 'private', 'ebeveynPin'), {
+    onayMs: simdi,
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+  });
+  batch.update(doc(db('alice'), 'users', 'alice', 'private', 'ebeveyn'), {
+    sonOnayMs: simdi,
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+    pinVar: true,
+    limitDk: 180,
+    kullanilanDk: 40,
+    sema: 2,
+  });
+  await batch.commit();
+});
+
+await dene('ebeveyn-yanlis-pin-pinbelgesi-yok-ayar-red', 'red', async () => {
+  await env.clearFirestore();
+  await ebeveynTohum('alice', ebeveynGovde({ pinVar: true, kullanilanDk: 40 }));
+  const simdi = Date.now();
+  const batch = writeBatch(db('alice'));
+  batch.set(doc(db('alice'), 'users', 'alice', 'private', 'ebeveynDeneme'), denemeTahmin('0000'));
+  batch.update(doc(db('alice'), 'users', 'alice', 'private', 'ebeveyn'), {
+    sonOnayMs: simdi,
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+    limitDk: 180,
+  });
+  await batch.commit();
+});
+
+await dene('ebeveyn-pinvar-false-ama-pin-var-uzerine-yaz-red', 'red', async () => {
+  await env.clearFirestore();
+  await ebeveynTohum(
+    'alice',
+    ebeveynGovde({ pinVar: false }),
+    {
+      pinOzet: pinOzet('alice', '123456'),
+      pinDeneme: 0,
+      kilitBitisMs: 0,
+      onayMs: 0,
+    },
+  );
+  const batch = writeBatch(db('alice'));
+  batch.set(doc(db('alice'), 'users', 'alice', 'private', 'ebeveynPin'), {
+    pinOzet: pinOzet('alice', '999999'),
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+    onayMs: 0,
+  });
+  batch.update(doc(db('alice'), 'users', 'alice', 'private', 'ebeveyn'), {
+    pinVar: true,
+    sema: 2,
+    limitDk: 30,
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+  });
+  await batch.commit();
+});
+
+
+// ---- PIN'i unuttum: 48 saatlik sıfırlama (sifirlaMs) ----
+const SAAT = 60 * 60 * 1000;
+function sifirTohum(saatOnce, ekAyar = {}, ekPin = {}) {
+  const ist = saatOnce == null ? {} : { sifirlaMs: Timestamp.fromMillis(Date.now() - saatOnce * SAAT) };
+  return ebeveynTohum(
+    'alice',
+    ebeveynGovde({ pinVar: true, kullanilanDk: 40, ...ist, ...ekAyar }),
+    {
+      pinOzet: pinOzet('alice', '1234'),
+      pinDeneme: 0,
+      kilitBitisMs: 0,
+      onayMs: 0,
+      ...ist,
+      ...ekPin,
+    },
+  );
+}
+const pinRefA = () => doc(db('alice'), 'users', 'alice', 'private', 'ebeveynPin');
+const ayarRefA = () => doc(db('alice'), 'users', 'alice', 'private', 'ebeveyn');
+
+function sifirIstekBatch(deger) {
+  const b = writeBatch(db('alice'));
+  b.update(pinRefA(), { sifirlaMs: deger });
+  b.update(ayarRefA(), { sifirlaMs: deger });
+  return b;
+}
+
+function sifirUygulaBatch({ yeniPin = '999999', ayarEk = {}, pinEk = {} } = {}) {
+  const b = writeBatch(db('alice'));
+  b.update(pinRefA(), {
+    pinOzet: pinOzet('alice', yeniPin),
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+    sifirlaMs: 0,
+    ...pinEk,
+  });
+  b.update(ayarRefA(), {
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+    sifirlaMs: 0,
+    sema: 2,
+    ...ayarEk,
+  });
+  return b;
+}
+
+await dene('ebeveyn-sifirla-istek-izin', 'izin', async () => {
+  await env.clearFirestore();
+  await sifirTohum(null);
+  await assertSucceeds(sifirIstekBatch(serverTimestamp()).commit());
+});
+
+await dene('ebeveyn-sifirla-istek-geriye-tarihli-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(null);
+  await sifirIstekBatch(Timestamp.fromMillis(Date.now() - 49 * SAAT)).commit();
+});
+
+await dene('ebeveyn-sifirla-istek-sayi-geriye-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(null);
+  await sifirIstekBatch(Date.now() - 49 * SAAT).commit();
+});
+
+await dene('ebeveyn-sifirla-istek-yeniden-yazma-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(10);
+  await sifirIstekBatch(serverTimestamp()).commit();
+});
+
+await dene('ebeveyn-sifirla-48-oncesi-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(47);
+  await sifirUygulaBatch().commit();
+});
+
+await dene('ebeveyn-sifirla-istek-yokken-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(null);
+  await sifirUygulaBatch().commit();
+});
+
+await dene('ebeveyn-sifirla-48-oncesi-yalniz-pin-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(10);
+  const b = writeBatch(db('alice'));
+  b.update(pinRefA(), { pinOzet: pinOzet('alice', '999999') });
+  await b.commit();
+});
+
+await dene('ebeveyn-sifirla-48-sonrasi-izin', 'izin', async () => {
+  await env.clearFirestore();
+  await sifirTohum(49);
+  await assertSucceeds(sifirUygulaBatch().commit());
+});
+
+await dene('ebeveyn-sifirla-48-sonrasi-kilitte-izin', 'izin', async () => {
+  await env.clearFirestore();
+  const kilit = Date.now() + 10 * 60 * 1000;
+  await sifirTohum(49, { pinDeneme: 5, kilitBitisMs: kilit }, { pinDeneme: 5, kilitBitisMs: kilit });
+  await assertSucceeds(sifirUygulaBatch().commit());
+});
+
+await dene('ebeveyn-sifirla-48-sonrasi-limit-degistirme-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(49);
+  await sifirUygulaBatch({ ayarEk: { limitDk: 180 } }).commit();
+});
+
+await dene('ebeveyn-sifirla-48-sonrasi-sure-dusurme-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(49);
+  await sifirUygulaBatch({ ayarEk: { kullanilanDk: 0 } }).commit();
+});
+
+await dene('ebeveyn-sifirla-istegi-yanlis-pin-silmez-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(10);
+  const b = writeBatch(db('alice'));
+  b.set(doc(db('alice'), 'users', 'alice', 'private', 'ebeveynDeneme'), denemeTahmin('0000'));
+  b.update(pinRefA(), { pinDeneme: 1, sifirlaMs: 0 });
+  b.update(ayarRefA(), { pinDeneme: 1, sifirlaMs: 0 });
+  await b.commit();
+});
+
+await dene('ebeveyn-sifirla-istegi-yanlis-pin-korunur', 'izin', async () => {
+  await env.clearFirestore();
+  await sifirTohum(10);
+  const gec = Timestamp.fromMillis(Date.now() - 10 * SAAT);
+  const b = writeBatch(db('alice'));
+  b.set(doc(db('alice'), 'users', 'alice', 'private', 'ebeveynDeneme'), denemeTahmin('0000'));
+  b.update(pinRefA(), { pinDeneme: 1 });
+  b.update(ayarRefA(), { pinDeneme: 1 });
+  await assertSucceeds(b.commit());
+  void gec;
+});
+
+await dene('ebeveyn-sifirla-istegi-tik-degistiremez-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(10);
+  await updateDoc(ayarRefA(), { kullanilanDk: 41, sifirlaMs: 0 });
+});
+
+await dene('ebeveyn-sifirla-tik-istegi-korur', 'izin', async () => {
+  await env.clearFirestore();
+  await sifirTohum(10);
+  await assertSucceeds(updateDoc(ayarRefA(), { kullanilanDk: 41 }));
+});
+
+await dene('ebeveyn-sifirla-dogru-pin-iptal', 'izin', async () => {
+  await env.clearFirestore();
+  await sifirTohum(10);
+  const simdi = Date.now();
+  const b = writeBatch(db('alice'));
+  b.set(doc(db('alice'), 'users', 'alice', 'private', 'ebeveynDeneme'), denemeTahmin('1234'));
+  b.update(pinRefA(), { onayMs: simdi, pinDeneme: 0, kilitBitisMs: 0, sifirlaMs: 0 });
+  b.update(ayarRefA(), {
+    sonOnayMs: simdi,
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+    kullanilanDk: 10,
+    limitDk: 60,
+    sifirlaMs: 0,
+  });
+  await assertSucceeds(b.commit());
+});
+
+await dene('ebeveyn-sifirla-48-sonrasi-dogru-pin-iptal', 'izin', async () => {
+  await env.clearFirestore();
+  await sifirTohum(49);
+  const simdi = Date.now();
+  const b = writeBatch(db('alice'));
+  b.set(doc(db('alice'), 'users', 'alice', 'private', 'ebeveynDeneme'), denemeTahmin('1234'));
+  b.update(pinRefA(), { onayMs: simdi, pinDeneme: 0, kilitBitisMs: 0, sifirlaMs: 0 });
+  b.update(ayarRefA(), {
+    sonOnayMs: simdi,
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+    kullanilanDk: 10,
+    limitDk: 60,
+    sifirlaMs: 0,
+  });
+  await assertSucceeds(b.commit());
+});
+
+await dene('ebeveyn-sifirla-yanlis-pin-istekli-onay-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(10);
+  const simdi = Date.now();
+  const b = writeBatch(db('alice'));
+  b.set(doc(db('alice'), 'users', 'alice', 'private', 'ebeveynDeneme'), denemeTahmin('0000'));
+  b.update(pinRefA(), { onayMs: simdi, pinDeneme: 0, kilitBitisMs: 0, sifirlaMs: 0 });
+  b.update(ayarRefA(), {
+    sonOnayMs: simdi,
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+    kullanilanDk: 10,
+    limitDk: 180,
+    sifirlaMs: 0,
+  });
+  await b.commit();
+});
+
+await dene('ebeveyn-sifirla-ayna-tek-basina-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(null);
+  await updateDoc(ayarRefA(), { sifirlaMs: serverTimestamp() });
+});
+
+await dene('ebeveyn-sifirla-ayna-uyusmaz-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(49);
+  const b = writeBatch(db('alice'));
+  b.update(ayarRefA(), { sifirlaMs: 0, pinDeneme: 0, kilitBitisMs: 0 });
+  await b.commit();
+});
+
+await dene('ebeveyn-sifirla-pin-istek-tek-basina-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(null);
+  await updateDoc(pinRefA(), { sifirlaMs: serverTimestamp() });
+});
+
+await dene('ebeveyn-sifirla-48-sonrasi-pin-tek-basina-red', 'red', async () => {
+  await env.clearFirestore();
+  await sifirTohum(49);
+  await updateDoc(pinRefA(), {
+    pinOzet: pinOzet('alice', '999999'),
+    pinDeneme: 0,
+    kilitBitisMs: 0,
+    sifirlaMs: 0,
+  });
+});
+
+await dene('ebeveyn-sifirla-pin-istek-ayna-baska-deger-red', 'red', async () => {
+  // Ayna aynı batch'te yazılsa da başka (geriye tarihli) değer alırsa red.
+  await env.clearFirestore();
+  await sifirTohum(null);
+  const b = writeBatch(db('alice'));
+  b.update(pinRefA(), { sifirlaMs: serverTimestamp() });
+  b.update(ayarRefA(), { sifirlaMs: Timestamp.fromMillis(Date.now() - 49 * SAAT) });
+  await b.commit();
+});
+
 const hatali = sonuc.filter((s) => !s.uyusma);
 const limitli = sonuc.filter((s) => s.limit);
 console.log(JSON.stringify({

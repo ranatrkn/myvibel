@@ -15,6 +15,7 @@ import 'package:myvibel/notifications_page.dart';
 import 'package:myvibel/profile_page.dart';
 import 'package:myvibel/puan_animasyon.dart';
 import 'package:myvibel/maskot_servis.dart';
+import 'package:myvibel/rety_renk.dart';
 import 'package:myvibel/sosyal/lider_tac_servis.dart';
 import 'package:myvibel/sosyal/takip_sayac_onbellek.dart';
 import 'package:myvibel/widgets/isim_yan_rozet.dart';
@@ -28,6 +29,8 @@ import 'package:myvibel/widgets/vibe_gradient_scaffold.dart';
 import 'package:myvibel/widgets/vibe_ikonlar.dart';
 import 'package:myvibel/widgets/vibe_marka_baslik.dart';
 import 'package:myvibel/ana_kabuk.dart';
+import 'package:myvibel/gonderi_linki.dart';
+import 'package:myvibel/tek_sefer_navigasyon.dart';
 import 'package:myvibel/widgets/web_shell.dart';
 import 'package:myvibel/yas_hesap_kontrol.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -123,6 +126,7 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
     AnaKabuk.aktif = _kabuk;
     _mascotDakikaTimerBaslat();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(VibelAnlaticiPaneli.katmanDemoTetikle(context));
       unawaited(LiderTacServis.instance.baslat());
       unawaited(HaftaRozetServis.instance.yenile());
       final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -136,7 +140,19 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
       });
       _surumNotuGoster();
       _seviyeKutlamaBaslat();
+      _bekleyenGonderiyiAc();
     });
+  }
+
+  void _bekleyenGonderiyiAc() {
+    final postId = GonderiLinkKuyrugu.al();
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    if (postId == null || uid == null || !mounted) return;
+    unawaited(gonderiDetayiniAc(
+      context,
+      postId: postId,
+      currentUserId: uid,
+    ));
   }
 
   StreamSubscription<DocumentSnapshot<Map<String, dynamic>>>?
@@ -244,6 +260,7 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
       context,
       seviye,
       vil: gosterilecek,
+      renk: MascotServis.tryParse(robot)?.renk ?? RetyRenk.varsayilan,
     );
   }
 

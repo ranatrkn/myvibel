@@ -2196,11 +2196,34 @@ service cloud.firestore {
     }
 
     // Okunur ayar. PIN özeti burada durmaz.
+    // sifirlaMs eski belgede yoktur: .get(..., 0). hasOnly alanı izin verir,
+    // zorunlu kılmaz.
     function ebeveynAlanlari() {
       return request.resource.data.keys().hasOnly([
         'limitDk', 'gun', 'kullanilanDk', 'pinVar',
-        'pinDeneme', 'kilitBitisMs', 'sonOnayMs', 'sema'
+        'pinDeneme', 'kilitBitisMs', 'sonOnayMs', 'sema', 'sifirlaMs'
       ]);
+    }
+
+    // 0 yok sayılır. Pozitif sayı veya sunucu zaman damgası (istek anı).
+    function sifirlaMsAlaniOk(d) {
+      let s = d.get('sifirlaMs', 0);
+      return s == 0 || s is timestamp || (tamSayi(s) && s > 0);
+    }
+
+    function sifirlaBekliyor(deger) {
+      return deger is timestamp || (tamSayi(deger) && deger > 0);
+    }
+
+    function sifirlaAnMs(deger) {
+      return deger is timestamp ? deger.toMillis() : deger;
+    }
+
+    // İstemci request.time.toMillis() değerini önceden bilemez. Kabul edilen
+    // tek yazılar: tam o milisayı veya FieldValue.serverTimestamp (request.time).
+    function sifirlaSunucuAni(deger) {
+      return deger == request.time
+        || (tamSayi(deger) && deger == request.time.toMillis());
     }
 
     function ebeveynSayilari() {
@@ -2212,7 +2235,8 @@ service cloud.firestore {
         && tamSayi(d.pinDeneme) && d.pinDeneme >= 0 && d.pinDeneme <= 20
         && tamSayi(d.kilitBitisMs) && d.kilitBitisMs >= 0
         && tamSayi(d.sonOnayMs) && d.sonOnayMs >= 0
-        && (d.sema == 1 || d.sema == 2);
+        && (d.sema == 1 || d.sema == 2)
+        && sifirlaMsAlaniOk(d);
     }
 
     function ebeveynOlusturOk(userId) {
@@ -2222,6 +2246,7 @@ service cloud.firestore {
         && d.pinDeneme == 0
         && d.kilitBitisMs == 0
         && d.sonOnayMs == 0
+        && d.get('sifirlaMs', 0) == 0
         && d.gun == utcGunIndeksi()
         && (
           (d.pinVar == false && d.limitDk == 90 && d.sema == 2)
@@ -2254,6 +2279,7 @@ service cloud.firestore {
         && yeni.kilitBitisMs == eski.kilitBitisMs
         && yeni.sonOnayMs == eski.sonOnayMs
         && yeni.sema == eski.sema
+        && yeni.get('sifirlaMs', 0) == eski.get('sifirlaMs', 0)
         && (
           (yeni.gun == eski.gun && artis >= 1 && artis <= 15)
           || (yeni.gun == utcGunIndeksi()
@@ -2274,6 +2300,7 @@ service cloud.firestore {
         && request.resource.data.kullanilanDk >= resource.data.kullanilanDk
         && request.resource.data.kullanilanDk
             <= resource.data.kullanilanDk + 15
+        && request.resource.data.get('sifirlaMs', 0) == 0
         && ebeveynPinIlkKez(userId);
     }
 
@@ -2306,6 +2333,7 @@ service cloud.firestore {
       return denemeTaze
         && yeni.pinDeneme == pin.pinDeneme
         && yeni.kilitBitisMs == pin.kilitBitisMs
+        && yeni.get('sifirlaMs', 0) == pin.get('sifirlaMs', 0)
         && yeni.pinVar == true
         && yeni.gun == eski.gun
         && (
@@ -2322,12 +2350,92 @@ service cloud.firestore {
         );
     }
 
+    function ebeveynSifirIstekAynaOk(userId) {
+      return existsAfter(ebeveynPinYol(userId))
+        && ebeveynSifirIstekAynaGovde(userId);
+    }
+
+    function ebeveynSifirIstekAynaGovde(userId) {
+      let pin = getAfter(ebeveynPinYol(userId)).data;
+      let eski = resource.data;
+      let yeni = request.resource.data;
+      return eski.get('sifirlaMs', 0) == 0
+        && sifirlaSunucuAni(pin.get('sifirlaMs', 0))
+        && yeni.get('sifirlaMs', 0) == pin.get('sifirlaMs', 0)
+        && yeni.pinDeneme == eski.pinDeneme
+        && yeni.kilitBitisMs == eski.kilitBitisMs
+        && yeni.limitDk == eski.limitDk
+        && yeni.kullanilanDk == eski.kullanilanDk
+        && yeni.gun == eski.gun
+        && yeni.pinVar == eski.pinVar
+        && yeni.sonOnayMs == eski.sonOnayMs
+        && yeni.sema == eski.sema;
+    }
+
+    function ebeveynSifirUygulaAynaOk(userId) {
+      return existsAfter(ebeveynPinYol(userId))
+        && ebeveynSifirUygulaAynaGovde(userId);
+    }
+
+    function ebeveynSifirUygulaAynaGovde(userId) {
+      let pin = getAfter(ebeveynPinYol(userId)).data;
+      let eski = resource.data;
+      let yeni = request.resource.data;
+      let eskiIst = eski.get('sifirlaMs', 0);
+      return sifirlaBekliyor(eskiIst)
+        && request.time.toMillis() >= sifirlaAnMs(eskiIst) + 172800000
+        && pin.get('sifirlaMs', 0) == 0
+        && pin.pinDeneme == 0
+        && pin.kilitBitisMs == 0
+        && pinOzetFormu(pin.pinOzet)
+        && yeni.get('sifirlaMs', 0) == 0
+        && yeni.pinDeneme == 0
+        && yeni.kilitBitisMs == 0
+        && yeni.limitDk == eski.limitDk
+        && yeni.kullanilanDk == eski.kullanilanDk
+        && yeni.gun == eski.gun
+        && yeni.pinVar == eski.pinVar
+        && yeni.sonOnayMs == eski.sonOnayMs
+        && (yeni.sema == eski.sema || yeni.sema == 2);
+    }
+
+    function ebeveynGuncelleDal(userId) {
+      return ebeveynTikOk()
+        ? true
+        : ebeveynPinIlkBagOk(userId)
+          ? true
+          : ebeveynSifirVeyaAyna(userId);
+    }
+
+    // Sıfırlama yazısı değilse yalnız ayna bakılır. Aksi halde red yolu
+    // bütün dalları sayıp 1000 ifade sınırına takılır.
+    function ebeveynSifirVeyaAyna(userId) {
+      let eski = resource.data;
+      let yeni = request.resource.data;
+      let eskiIst = eski.get('sifirlaMs', 0);
+      let yeniIst = yeni.get('sifirlaMs', 0);
+      let istek = eskiIst == 0 && sifirlaSunucuAni(yeniIst);
+      let uygula = sifirlaBekliyor(eskiIst)
+        && yeniIst == 0
+        && request.time.toMillis() >= sifirlaAnMs(eskiIst) + 172800000
+        && yeni.limitDk == eski.limitDk
+        && yeni.kullanilanDk == eski.kullanilanDk
+        && yeni.gun == eski.gun
+        && yeni.pinVar == eski.pinVar
+        && yeni.sonOnayMs == eski.sonOnayMs
+        && yeni.pinDeneme == 0
+        && yeni.kilitBitisMs == 0;
+      return istek
+        ? ebeveynSifirIstekAynaOk(userId)
+        : uygula
+          ? ebeveynSifirUygulaAynaOk(userId)
+          : ebeveynAynaOk(userId);
+    }
+
     function ebeveynGuncelleOk(userId) {
       return ebeveynAlanlari()
         && ebeveynSayilari()
-        && (ebeveynTikOk()
-          || ebeveynPinIlkBagOk(userId)
-          || ebeveynAynaOk(userId));
+        && ebeveynGuncelleDal(userId);
     }
 
     function ebeveynPinOlusturOk() {
@@ -2339,14 +2447,46 @@ service cloud.firestore {
         && d.onayMs == 0;
     }
 
+    function ebeveynPinSifirIstekOk(userId, eski, yeni) {
+      return eski.get('sifirlaMs', 0) == 0
+        && sifirlaSunucuAni(yeni.get('sifirlaMs', 0))
+        && yeni.pinOzet == eski.pinOzet
+        && yeni.pinDeneme == eski.pinDeneme
+        && yeni.kilitBitisMs == eski.kilitBitisMs
+        && yeni.onayMs == eski.onayMs
+        // Ayna aynı batch'te aynı sunucu zamanıyla güncellenmiş olmalı.
+        && existsAfter(ebeveynYol(userId))
+        && getAfter(ebeveynYol(userId)).data.get('sifirlaMs', 0)
+            == yeni.get('sifirlaMs', 0);
+    }
+
+    function ebeveynPinSifirUygulaOk(userId, eski, yeni, simdi) {
+      let eskiIst = eski.get('sifirlaMs', 0);
+      return sifirlaBekliyor(eskiIst)
+        && simdi >= sifirlaAnMs(eskiIst) + 172800000
+        && pinOzetFormu(yeni.pinOzet)
+        && yeni.get('sifirlaMs', 0) == 0
+        && yeni.pinDeneme == 0
+        && yeni.kilitBitisMs == 0
+        && yeni.onayMs == eski.onayMs
+        // Ayna aynı batch'te 0'a çekilmiş olmalı.
+        && existsAfter(ebeveynYol(userId))
+        && getAfter(ebeveynYol(userId)).data.get('sifirlaMs', 0) == 0;
+    }
+
     function ebeveynPinGuncelleOk(userId) {
       let eski = resource.data;
       let yeni = request.resource.data;
       let simdi = request.time.toMillis();
-      let yol = ebeveynDenemeYol(userId);
-      return yeni.keys().hasOnly(['pinOzet', 'pinDeneme', 'kilitBitisMs', 'onayMs'])
-        && existsAfter(yol)
-        && ebeveynPinGuncelleGovde(userId, eski, yeni, simdi);
+      return yeni.keys().hasOnly([
+          'pinOzet', 'pinDeneme', 'kilitBitisMs', 'onayMs', 'sifirlaMs'
+        ])
+        && (
+          ebeveynPinSifirIstekOk(userId, eski, yeni)
+          || ebeveynPinSifirUygulaOk(userId, eski, yeni, simdi)
+          || (existsAfter(ebeveynDenemeYol(userId))
+            && ebeveynPinGuncelleGovde(userId, eski, yeni, simdi))
+        );
     }
 
     function ebeveynPinGuncelleGovde(userId, eski, yeni, simdi) {
@@ -2363,12 +2503,14 @@ service cloud.firestore {
         && yeni.onayMs <= simdi + 180000
         && yeni.pinDeneme == 0
         && yeni.kilitBitisMs == 0
+        && yeni.get('sifirlaMs', 0) == 0
         && (yeni.pinOzet == eski.pinOzet || pinOzetFormu(yeni.pinOzet));
       let yanlis = taze
         && !kilitAktif
         && deneme.ozet != eski.pinOzet
         && yeni.pinOzet == eski.pinOzet
         && yeni.onayMs == eski.onayMs
+        && yeni.get('sifirlaMs', 0) == eski.get('sifirlaMs', 0)
         && yeni.pinDeneme == taban + 1
         && yeni.pinDeneme <= 20
         && (

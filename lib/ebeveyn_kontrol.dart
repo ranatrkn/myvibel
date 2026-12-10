@@ -5,10 +5,11 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:myvibel/google_giris_servis.dart';
 import 'package:myvibel/legal_pages.dart';
 import 'package:myvibel/vibe_snackbar.dart';
-import 'package:myvibel/widgets/vibe_gradient_scaffold.dart';
+import 'package:myvibel/app_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// 15–17 yaş günlük süresi ve ebeveyn PIN'i.
@@ -35,6 +36,51 @@ class EbeveynKontrol {
   static const yeniPinMinHane = 6;
   static const _kilitMs = 15 * 60 * 1000;
   static const _denemeTavan = 5;
+
+  /// Ekranda gösterilen deneme tavanı. Kayıt yolu `_denemeTavan` kullanır.
+  static const denemeTavanGoster = _denemeTavan;
+  static const sifirlamaSureMs = 48 * 60 * 60 * 1000;
+  static const sifirlamaKaydedilemedi =
+      'Sıfırlama isteği şu an kaydedilemedi. Daha sonra tekrar dene.';
+
+  /// Kilit bitişine kalan dakika, yukarı yuvarlanır, en az 1.
+  static String kilitMesaji(int kilitBitisMs, {int? simdi}) {
+    final now = simdi ?? DateTime.now().millisecondsSinceEpoch;
+    var dakika = ((kilitBitisMs - now) + 59999) ~/ 60000;
+    if (dakika < 1) dakika = 1;
+    return 'Çok fazla yanlış deneme. $dakika dakika sonra tekrar dene.';
+  }
+
+  static int sifirlaMsOku(dynamic value) {
+    if (value is Timestamp) return value.millisecondsSinceEpoch;
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return 0;
+  }
+
+  static bool sifirlamaHazirMi(int sifirlaMs, {int? simdi}) {
+    if (sifirlaMs <= 0) return false;
+    final now = simdi ?? DateTime.now().millisecondsSinceEpoch;
+    return now >= sifirlaMs + sifirlamaSureMs;
+  }
+
+  static String kalanSureYazisi(int hedefMs, {int? simdi}) {
+    final now = simdi ?? DateTime.now().millisecondsSinceEpoch;
+    final kalan = hedefMs - now;
+    if (kalan <= 0) return '0 dakika';
+    final toplamDk = (kalan + 59999) ~/ 60000;
+    final saat = toplamDk ~/ 60;
+    final dk = toplamDk % 60;
+    if (saat <= 0) return '$dk dakika';
+    if (dk == 0) return '$saat saat';
+    return '$saat saat $dk dakika';
+  }
+
+  static String sifirlamaBilgiMetni(int sifirlaMs, {int? simdi}) {
+    final kalan = kalanSureYazisi(sifirlaMs + sifirlamaSureMs, simdi: simdi);
+    return 'PIN 48 saat sonra sıfırlanacak. Bu sürede süre limiti geçerli kalır. '
+        'Kalan süre: $kalan.';
+  }
 
   static final FirebaseFirestore _db = FirebaseFirestore.instance;
   static final Map<String, Future<void>> _hazir = {};
@@ -201,6 +247,8 @@ class EbeveynKontrol {
     return null;
   }
 
+  /// Yalnız görüntüleme (limit göstergesi vb.). Önbelleğe düşebilir; PIN
+  /// kararı için kullanılmaz.
   static Future<Map<String, dynamic>?> _ayarOku(String uid) async {
     try {
       await hazirla(uid);
@@ -211,6 +259,17 @@ class EbeveynKontrol {
     } catch (_) {
       return _onbellekOku(uid);
     }
+  }
+
+  /// PIN kararı için yalnız sunucudaki ayar. Önbellek veya cihaz önbelleği
+  /// kullanılmaz: bayat "pinVar: false" ilk kurulum yolunu açıp girilen PIN'i
+  /// doğrulamadan kaydettirirdi. Sunucuya ulaşılamazsa hata fırlatır.
+  static Future<Map<String, dynamic>?> _ayarOkuSunucudan(String uid) async {
+    await hazirla(uid);
+    final snap = await _ayarRef(uid).get(const GetOptions(source: Source.server));
+    final veri = snap.data();
+    if (veri != null) await _onbellegeYaz(uid, veri);
+    return veri;
   }
 
   static Future<int> gunlukLimitDk(String uid) async {
@@ -225,18 +284,73 @@ class EbeveynKontrol {
     return _int(veri['kullanilanDk'], 0);
   }
 
-  static Future<bool> pinVarMi(String uid) async {
-    final veri = await _ayarOku(uid);
-    return veri?['pinVar'] == true;
+  /// Sunucudaki "PIN belirlenmiş mi". Ulaşılamazsa null (bilinmiyor):
+  /// önbellekteki bayat "false" ile ilk kurulum ekranı gösterilmez.
+  static Future<bool?> pinVarMiSunucudan(String uid) async {
+    try {
+      final veri = await _ayarOkuSunucudan(uid);
+      if (veri == null) return null;
+      return veri['pinVar'] == true;
+    } catch (e) {
+      debugPrint('Ebeveyn PIN durumu okunamadı: $e');
+      return null;
+    }
+  }
+
+  /// Süre doldu mu? Gün UTC günü değilse kullanım 0 sayılır.
+  static bool limitDolduMu({
+    required int limitDk,
+    required int kullanilanDk,
+    required int gun,
+    required int bugun,
+  }) {
+    final kullanilan = gun == bugun ? kullanilanDk : 0;
+    return kullanilan >= limitDk;
+  }
+
+  /// Başarı şeklindeki batch sunucuda kabul edildikten sonra, sunucudaki
+  /// ayarın sonOnayMs değeri bu denemede yazılan onay damgasına eşit mi?
+  /// Eşit değilse PIN doğru sayılmaz.
+  static bool pinOnayiSunucudaMi({
+    required int yazilanOnayMs,
+    required Map<String, dynamic>? sunucuAyar,
+  }) {
+    if (sunucuAyar == null) return false;
+    final son = sunucuAyar['sonOnayMs'];
+    if (son is! num) return false;
+    return son.toInt() == yazilanOnayMs;
   }
 
   static Stream<DocumentSnapshot<Map<String, dynamic>>> ayarAkisi(String uid) {
-    return _ayarRef(uid).snapshots();
+    return _ayarRef(uid).snapshots(includeMetadataChanges: true);
   }
 
   static Future<int> kilitBitisMs(String uid) async {
     final veri = await _ayarOku(uid);
     return _int(veri?['kilitBitisMs'], 0);
+  }
+
+  /// Yanlış deneme sayacı (0–5). `ebeveynDeneme` yazılınca aynalanan
+  /// `pinDeneme`. Yalnız okuma; kayıt yolu değişmez.
+  /// Görüntüleme. Ulaşılamazsa null. PIN yazma yolunu çağırmaz.
+  static Future<Map<String, dynamic>?> ayarSunucudan(String uid) async {
+    try {
+      return await _ayarOkuSunucudan(uid);
+    } catch (e) {
+      debugPrint('Ebeveyn ayarı okunamadı: $e');
+      return null;
+    }
+  }
+
+  static Future<int> pinDenemeSayisi(String uid) async {
+    try {
+      final veri = await _ayarOkuSunucudan(uid);
+      return _int(veri?['pinDeneme'], 0).clamp(0, _denemeTavan);
+    } catch (e) {
+      debugPrint('Ebeveyn deneme sayısı okunamadı: $e');
+      final veri = await _ayarOku(uid);
+      return _int(veri?['pinDeneme'], 0).clamp(0, _denemeTavan);
+    }
   }
 
   /// Stok uygulama her dakika bir kez çağırır. Kurallar en fazla +15 ve
@@ -276,7 +390,13 @@ class EbeveynKontrol {
     required int dakika,
     String? yeniPin,
   }) async {
-    final veri = await _ayarOku(uid);
+    Map<String, dynamic>? veri;
+    try {
+      veri = await _ayarOkuSunucudan(uid);
+    } catch (e) {
+      debugPrint('Ebeveyn ayarı sunucudan okunamadı: $e');
+      return 'Bağlantı yok. Tekrar dene.';
+    }
     if (veri == null) return 'Bağlantı yok. Tekrar dene.';
     final limit = dakika.clamp(minDk, maxDk);
     if (veri['pinVar'] != true) {
@@ -320,8 +440,15 @@ class EbeveynKontrol {
   }
 
   static Future<String?> pinIleKullanimDusur(String uid, String pin) async {
-    final veri = await _ayarOku(uid);
-    if (veri == null || veri['pinVar'] != true) {
+    Map<String, dynamic>? veri;
+    try {
+      veri = await _ayarOkuSunucudan(uid);
+    } catch (e) {
+      debugPrint('Ebeveyn ayarı sunucudan okunamadı: $e');
+      return 'Bağlantı yok. Tekrar dene.';
+    }
+    if (veri == null) return 'Bağlantı yok. Tekrar dene.';
+    if (veri['pinVar'] != true) {
       return 'Önce bir PIN belirlenmeli.';
     }
     final kullanilan = _int(veri['kullanilanDk'], 0);
@@ -344,7 +471,6 @@ class EbeveynKontrol {
     String? yeniPin,
   }) async {
     final simdi = DateTime.now().millisecondsSinceEpoch;
-    final kilit = _int(veri['kilitBitisMs'], 0);
     final sema = _int(veri['sema'], 2);
     final adayYeni = yeniPin?.trim() ?? '';
     if (adayYeni.isNotEmpty && adayYeni.length < yeniPinMinHane) {
@@ -352,6 +478,9 @@ class EbeveynKontrol {
     }
     final ozet = pinOzeti(uid, pin, eski: sema == 1);
     final yeniOzet = adayYeni.isNotEmpty ? pinOzeti(uid, adayYeni) : null;
+    // Eski kurallar bilinmeyen alanı reddeder. sifirlaMs yalnız bekleyen
+    // istek varken, doğru PIN iptalinde 0 yazılır.
+    final istegiSil = sifirlaMsOku(veri['sifirlaMs']) > 0;
     try {
       final batch = _db.batch();
       batch.set(_denemeRef(uid), {
@@ -364,8 +493,9 @@ class EbeveynKontrol {
         'kilitBitisMs': 0,
       };
       if (yeniOzet != null) pinYaz['pinOzet'] = yeniOzet;
+      if (istegiSil) pinYaz['sifirlaMs'] = 0;
       batch.update(_pinRef(uid), pinYaz);
-      batch.update(_ayarRef(uid), {
+      final ayarYaz = <String, dynamic>{
         'sonOnayMs': simdi,
         'pinDeneme': 0,
         'kilitBitisMs': 0,
@@ -373,17 +503,46 @@ class EbeveynKontrol {
         'limitDk': limitDk.clamp(minDk, maxDk),
         'kullanilanDk': kullanilanDk.clamp(0, 24 * 60),
         'sema': yeniOzet != null ? 2 : sema,
-      });
+      };
+      if (istegiSil) ayarYaz['sifirlaMs'] = 0;
+      batch.update(_ayarRef(uid), ayarYaz);
       await batch.commit();
-      return null;
     } on FirebaseException catch (e) {
       if (e.code != 'permission-denied') {
         debugPrint('Ebeveyn PIN yazısı: $e');
         return 'Kaydedilemedi. Tekrar dene.';
       }
+      return _yanlisDenemeyiYaz(uid: uid, ozet: ozet, veri: veri);
     }
+    // Kurallar yanlış PIN'in başarı şeklini reddeder (tools/firestore-rules:
+    // ebeveyn-yanlis-pin-basari-sekli-red). Yine de sonucu sunucudan doğrula:
+    // sonOnayMs bu denemenin damgası değilse doğru sayma.
+    Map<String, dynamic>? sunucu;
+    try {
+      final snap =
+          await _ayarRef(uid).get(const GetOptions(source: Source.server));
+      sunucu = snap.data();
+    } catch (e) {
+      debugPrint('Ebeveyn PIN onayı okunamadı: $e');
+      return 'PIN doğrulanamadı. Bağlantını kontrol edip tekrar dene.';
+    }
+    if (pinOnayiSunucudaMi(yazilanOnayMs: simdi, sunucuAyar: sunucu)) {
+      return null;
+    }
+    return _yanlisDenemeyiYaz(uid: uid, ozet: ozet, veri: veri);
+  }
+
+  /// Yanlış PIN: taze deneme özeti + sayaç +1 (5'te kilit). Kurallar bu
+  /// şekli kabul eder; sayaç yazılamazsa da kullanıcıya hata döner.
+  static Future<String?> _yanlisDenemeyiYaz({
+    required String uid,
+    required String ozet,
+    required Map<String, dynamic> veri,
+  }) async {
+    final simdi = DateTime.now().millisecondsSinceEpoch;
+    final kilit = _int(veri['kilitBitisMs'], 0);
     if (kilit > simdi) {
-      return 'Çok fazla deneme. Bir süre sonra tekrar dene.';
+      return kilitMesaji(kilit, simdi: simdi);
     }
     final kilitGecti = kilit > 0 && kilit <= simdi;
     final taban = kilitGecti ? 0 : _int(veri['pinDeneme'], 0);
@@ -409,9 +568,77 @@ class EbeveynKontrol {
       debugPrint('Ebeveyn deneme sayacı: $e');
     }
     if (deneme >= _denemeTavan) {
-      return 'Çok fazla deneme. 15 dakika sonra tekrar dene.';
+      return kilitMesaji(yeniKilit, simdi: simdi);
     }
     return 'PIN hatalı.';
+  }
+
+  /// Bekleyen sıfırlama isteği. Yanlış PIN sayacı bu yola girmez.
+  /// null: istek yazıldı veya zaten vardı. Aksi halde alan altı metin.
+  static Future<String?> sifirlamaIstegiOlustur(String uid) async {
+    Map<String, dynamic>? veri;
+    try {
+      veri = await _ayarOkuSunucudan(uid);
+    } catch (e) {
+      debugPrint('Ebeveyn sıfırlama okunamadı: $e');
+      return sifirlamaKaydedilemedi;
+    }
+    if (veri == null || veri['pinVar'] != true) {
+      return sifirlamaKaydedilemedi;
+    }
+    if (sifirlaMsOku(veri['sifirlaMs']) > 0) return null;
+    try {
+      final batch = _db.batch();
+      final damga = FieldValue.serverTimestamp();
+      batch.update(_pinRef(uid), {'sifirlaMs': damga});
+      batch.update(_ayarRef(uid), {'sifirlaMs': damga});
+      await batch.commit();
+    } on FirebaseException catch (e) {
+      debugPrint('Ebeveyn sıfırlama isteği: $e');
+      return sifirlamaKaydedilemedi;
+    }
+    return null;
+  }
+
+  /// 48 saat dolmuş istekle yeni PIN. Limit ve kullanım yazılmaz.
+  /// Red, yanlış deneme sayılmaz.
+  static Future<String?> pinSifirlaYeniPin({
+    required String uid,
+    required String yeniPin,
+  }) async {
+    final aday = yeniPin.trim();
+    if (aday.length < yeniPinMinHane) {
+      return 'PIN en az 6 hane olmalı.';
+    }
+    Map<String, dynamic>? veri;
+    try {
+      veri = await _ayarOkuSunucudan(uid);
+    } catch (e) {
+      debugPrint('Ebeveyn sıfırlama okunamadı: $e');
+      return sifirlamaKaydedilemedi;
+    }
+    final sifirla = sifirlaMsOku(veri?['sifirlaMs']);
+    if (!sifirlamaHazirMi(sifirla)) return sifirlamaKaydedilemedi;
+    try {
+      final batch = _db.batch();
+      batch.update(_pinRef(uid), {
+        'pinOzet': pinOzeti(uid, aday),
+        'pinDeneme': 0,
+        'kilitBitisMs': 0,
+        'sifirlaMs': 0,
+      });
+      batch.update(_ayarRef(uid), {
+        'pinDeneme': 0,
+        'kilitBitisMs': 0,
+        'sifirlaMs': 0,
+        'sema': 2,
+      });
+      await batch.commit();
+    } on FirebaseException catch (e) {
+      debugPrint('Ebeveyn PIN sıfırlama: $e');
+      return sifirlamaKaydedilemedi;
+    }
+    return null;
   }
 }
 
@@ -465,16 +692,30 @@ class _EbeveynSureKapisiState extends State<EbeveynSureKapisi>
     }
     if (!mounted || _dinlenenUid != uid) return;
     await _ayarAkisi?.cancel();
-    _ayarAkisi = EbeveynKontrol.ayarAkisi(uid).listen((snap) {
-      final veri = snap.data();
-      if (veri == null || !mounted) return;
-      final limit = EbeveynKontrol._int(veri['limitDk'], EbeveynKontrol.varsayilanDk);
-      final gun = EbeveynKontrol._int(veri['gun'], 0);
-      final kullanilan = gun == EbeveynKontrol.utcGun()
-          ? EbeveynKontrol._int(veri['kullanilanDk'], 0)
-          : 0;
-      setState(() => _limitDoldu = kullanilan >= limit);
-    });
+    _ayarAkisi = EbeveynKontrol.ayarAkisi(uid).listen(
+      (snap) {
+        final veri = snap.data();
+        if (veri == null || !mounted) return;
+        // Sunucunun reddettiği (ör. yanlış PIN) iyimser yerel yazıyı sayma.
+        if (snap.metadata.hasPendingWrites) return;
+        final limit =
+            EbeveynKontrol._int(veri['limitDk'], EbeveynKontrol.varsayilanDk);
+        final gun = EbeveynKontrol._int(veri['gun'], 0);
+        final kullanilan =
+            EbeveynKontrol._int(veri['kullanilanDk'], 0);
+        final doldu = EbeveynKontrol.limitDolduMu(
+          limitDk: limit,
+          kullanilanDk: kullanilan,
+          gun: gun,
+          bugun: EbeveynKontrol.utcGun(),
+        );
+        if (doldu == _limitDoldu) return;
+        setState(() => _limitDoldu = doldu);
+      },
+      onError: (Object e) {
+        debugPrint('Ebeveyn ayar akışı: $e');
+      },
+    );
   }
 
   Future<void> _tik() async {
@@ -485,55 +726,76 @@ class _EbeveynSureKapisiState extends State<EbeveynSureKapisi>
 
   @override
   Widget build(BuildContext context) {
-    if (!_limitDoldu) return widget.child;
-    return _SureDolduEkrani(onPinIleAc: () async {});
+    // Altındaki uygulama sökülmez: üstüne opak bir "süre doldu" katmanı
+    // konur. Böylece açık sayfalar/route'lar korunur ve limit değişince
+    // (sunucu onayıyla) katman kalkar, uygulama kaldığı yerden sürer.
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        widget.child,
+        if (_limitDoldu)
+          const Positioned.fill(
+            child: EbeveynSureDolduEkrani(),
+          ),
+      ],
+    );
   }
 }
 
-class _SureDolduEkrani extends StatelessWidget {
-  const _SureDolduEkrani({required this.onPinIleAc});
-
-  final Future<void> Function() onPinIleAc;
+class EbeveynSureDolduEkrani extends StatelessWidget {
+  const EbeveynSureDolduEkrani({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return VibeGradientScaffold(
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              const Icon(Icons.hourglass_bottom, size: 48),
-              const SizedBox(height: 16),
-              Text(
-                'Günlük kullanım süresi doldu.',
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleMedium,
+    final vibe = context.vibe;
+    // Opak katman: alttaki uygulama görünmez, arkada siyah boşluk kalmaz.
+    // Dokunuşları yutar; alttaki uygulamaya geçmez.
+    return BlockSemantics(
+      child: Material(
+        color: Theme.of(context).scaffoldBackgroundColor,
+        child: DecoratedBox(
+          decoration: vibe.gradientDecoration(),
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(28),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  const Icon(Icons.hourglass_bottom, size: 48),
+                  const SizedBox(height: 16),
+                  Text(
+                    'Günlük kullanım süresi doldu.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Ebeveyn PIN’i ile ek süre verilebilir veya günlük süre '
+                    'değiştirilebilir. Süre yarın sıfırlanır.',
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 24),
+                  FilledButton(
+                    onPressed: () => ebeveynPinIleSureAc(context),
+                    child: const Text('Ebeveyn PIN ile aç'),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton(
+                    onPressed: () => ebeveynAyarPaneliniAc(context),
+                    child: const Text('Süreyi değiştir (PIN gerekir)'),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => tekSeferContactYasItiraz(context),
+                    child: const Text('İtiraz et'),
+                  ),
+                  TextButton(
+                    onPressed: () => GoogleGirisServis.oturumuKapat(),
+                    child: const Text('Çıkış yap'),
+                  ),
+                ],
               ),
-              const SizedBox(height: 8),
-              const Text(
-                'Ebeveyn PIN’i ile süre artırılabilir. Süre yarın sıfırlanır.',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 24),
-              FilledButton(
-                onPressed: () async {
-                  final oldu = await ebeveynPinIleSureAc(context);
-                  if (oldu) await onPinIleAc();
-                },
-                child: const Text('Ebeveyn PIN ile aç'),
-              ),
-              const SizedBox(height: 8),
-              TextButton(
-                onPressed: () => tekSeferContactYasItiraz(context),
-                child: const Text('İtiraz et'),
-              ),
-              TextButton(
-                onPressed: () => GoogleGirisServis.oturumuKapat(),
-                child: const Text('Çıkış yap'),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -552,31 +814,81 @@ void tekSeferContactYasItiraz(BuildContext context) {
 Future<bool> ebeveynPinIleSureAc(BuildContext context) async {
   final uid = FirebaseAuth.instance.currentUser?.uid;
   if (uid == null) return false;
-  final pinVar = await EbeveynKontrol.pinVarMi(uid);
+  final pinVar = await EbeveynKontrol.pinVarMiSunucudan(uid);
   if (!context.mounted) return false;
+  if (pinVar == null) {
+    vibeSnackbarGoster(context, 'Bağlantı yok. Tekrar dene.',
+        tip: VibeMesajTipi.hata);
+    return false;
+  }
   if (!pinVar) {
-    return ebeveynAyarPaneliniAc(context);
+    // PIN yokken girilen değer doğrulanmaz, yeni PIN olarak kaydedilir.
+    // Bunu "PIN doğru" sayma: panel sonucu kilit açma sonucu değildir.
+    vibeSnackbarGoster(
+      context,
+      'Henüz ebeveyn PIN’i belirlenmemiş. Önce PIN belirle.',
+      tip: VibeMesajTipi.uyari,
+    );
+    await ebeveynAyarPaneliniAc(context);
+    return false;
   }
-  final pin = await _pinSor(context, 'Ebeveyn PIN');
-  if (pin == null) return false;
-  final hata = await EbeveynKontrol.pinIleKullanimDusur(uid, pin);
-  if (hata != null && context.mounted) {
-    vibeSnackbarGoster(context, hata, tip: VibeMesajTipi.hata);
+  final acildi = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => _PinGirisDialog(uid: uid),
+  );
+  return acildi == true;
+}
+
+/// PIN yanlışsa veya kilitte SnackBar yerine alan altı metin. Başka hatalarda null.
+Future<String?> _pinAlaniMesaji(String uid, String hata) async {
+  if (hata.startsWith('Çok fazla yanlış deneme.')) return hata;
+  final kilit = hata.startsWith('Çok fazla deneme');
+  final yanlis = hata.startsWith('PIN hatalı');
+  if (!kilit && !yanlis) return null;
+  if (kilit) {
+    final bitis = await EbeveynKontrol.kilitBitisMs(uid);
+    return EbeveynKontrol.kilitMesaji(bitis);
   }
-  return hata == null;
+  final deneme = await EbeveynKontrol.pinDenemeSayisi(uid);
+  final kalan = (EbeveynKontrol.denemeTavanGoster - deneme)
+      .clamp(0, EbeveynKontrol.denemeTavanGoster);
+  if (kalan <= 0) {
+    final bitis = await EbeveynKontrol.kilitBitisMs(uid);
+    return EbeveynKontrol.kilitMesaji(bitis);
+  }
+  return 'PIN hatalı. Kalan deneme: $kalan';
 }
 
 Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
   final uid = FirebaseAuth.instance.currentUser?.uid;
   if (uid == null) return false;
-  final pinVar = await EbeveynKontrol.pinVarMi(uid);
+  final pinVarSunucu = await EbeveynKontrol.pinVarMiSunucudan(uid);
   final mevcutSure = await EbeveynKontrol.gunlukLimitDk(uid);
   if (!context.mounted) return false;
+  if (pinVarSunucu == null) {
+    vibeSnackbarGoster(context, 'Bağlantı yok. Tekrar dene.',
+        tip: VibeMesajTipi.hata);
+    return false;
+  }
+  final pinVar = pinVarSunucu;
+  var sifirlaMs = 0;
+  String? baslangicHata;
+  if (pinVar) {
+    final ayar = await EbeveynKontrol.ayarSunucudan(uid);
+    if (!context.mounted) return false;
+    sifirlaMs = EbeveynKontrol.sifirlaMsOku(ayar?['sifirlaMs']);
+    final kilit = EbeveynKontrol.sifirlaMsOku(ayar?['kilitBitisMs']);
+    if (kilit > DateTime.now().millisecondsSinceEpoch) {
+      baslangicHata = EbeveynKontrol.kilitMesaji(kilit);
+    }
+  }
 
   final pinCtrl = TextEditingController();
   final yeniPinCtrl = TextEditingController();
   var dakika = mevcutSure.toDouble();
   var kaydedildi = false;
+  var kaydediliyor = false;
+  String? pinHata = baslangicHata;
 
   await showModalBottomSheet<void>(
     context: context,
@@ -591,6 +903,10 @@ Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
         ),
         child: StatefulBuilder(
           builder: (ctx, setLocal) {
+            final simdiPanel = DateTime.now().millisecondsSinceEpoch;
+            final hazir = pinVar &&
+                EbeveynKontrol.sifirlamaHazirMi(sifirlaMs, simdi: simdiPanel);
+            final bekliyor = pinVar && sifirlaMs > 0 && !hazir;
             return Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -605,14 +921,63 @@ Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
                   'Gerçek para harcaması yoktur.',
                 ),
                 const SizedBox(height: 12),
-                if (pinVar)
+                if (pinVar && !hazir)
                   TextField(
                     controller: pinCtrl,
                     obscureText: true,
                     keyboardType: TextInputType.number,
                     maxLength: 8,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Mevcut PIN',
+                      errorText: pinHata,
+                      errorStyle: const TextStyle(color: Colors.red),
+                      errorMaxLines: 3,
+                    ),
+                  ),
+                if (bekliyor)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      EbeveynKontrol.sifirlamaBilgiMetni(
+                        sifirlaMs,
+                        simdi: simdiPanel,
+                      ),
+                    ),
+                  ),
+                if (pinVar && !hazir && !bekliyor)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: kaydediliyor
+                          ? null
+                          : () async {
+                              setLocal(() => kaydediliyor = true);
+                              final hata =
+                                  await EbeveynKontrol.sifirlamaIstegiOlustur(
+                                uid,
+                              );
+                              if (!ctx.mounted) return;
+                              if (hata != null) {
+                                setLocal(() {
+                                  pinHata = hata;
+                                  kaydediliyor = false;
+                                });
+                                return;
+                              }
+                              final ayar =
+                                  await EbeveynKontrol.ayarSunucudan(uid);
+                              if (!ctx.mounted) return;
+                              final okunan =
+                                  EbeveynKontrol.sifirlaMsOku(ayar?['sifirlaMs']);
+                              setLocal(() {
+                                sifirlaMs = okunan > 0
+                                    ? okunan
+                                    : DateTime.now().millisecondsSinceEpoch;
+                                pinHata = null;
+                                kaydediliyor = false;
+                              });
+                            },
+                      child: const Text('PIN\'i unuttum'),
                     ),
                   ),
                 TextField(
@@ -621,13 +986,27 @@ Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
                   keyboardType: TextInputType.number,
                   maxLength: 8,
                   decoration: InputDecoration(
-                    labelText: pinVar
-                        ? 'Yeni PIN (isteğe bağlı, en az 6 hane)'
-                        : 'PIN belirle (6–8 hane)',
+                    labelText: hazir
+                        ? 'Yeni PIN (en az 6 hane)'
+                        : (pinVar
+                            ? 'Yeni PIN (isteğe bağlı, en az 6 hane)'
+                            : 'PIN belirle (6–8 hane)'),
+                    errorText: hazir ? pinHata : null,
+                    errorStyle: const TextStyle(color: Colors.red),
+                    errorMaxLines: 3,
                   ),
                 ),
-                Text('Günlük süre: ${dakika.round()} dk'),
-                Slider(
+                if (hazir)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 8),
+                    child: Text(
+                      'Günlük süre limiti bu sıfırlamada değişmez.',
+                    ),
+                  ),
+                if (!hazir)
+                  Text('Günlük süre: ${dakika.round()} dk'),
+                if (!hazir)
+                  Slider(
                   min: EbeveynKontrol.minDk.toDouble(),
                   max: EbeveynKontrol.maxDk.toDouble(),
                   divisions: (EbeveynKontrol.maxDk - EbeveynKontrol.minDk) ~/ 5,
@@ -635,9 +1014,34 @@ Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
                   onChanged: (v) => setLocal(() => dakika = v),
                 ),
                 FilledButton(
-                  onPressed: () async {
+                  onPressed: kaydediliyor
+                      ? null
+                      : () async {
                     final yeniPin = yeniPinCtrl.text.trim();
                     final pin = pinVar ? pinCtrl.text : yeniPin;
+                    if (hazir) {
+                      if (yeniPin.length < EbeveynKontrol.yeniPinMinHane) {
+                        setLocal(() => pinHata = 'PIN en az 6 hane olmalı.');
+                        return;
+                      }
+                      setLocal(() => kaydediliyor = true);
+                      final hata = await EbeveynKontrol.pinSifirlaYeniPin(
+                        uid: uid,
+                        yeniPin: yeniPin,
+                      );
+                      if (!ctx.mounted) return;
+                      if (hata != null) {
+                        yeniPinCtrl.clear();
+                        setLocal(() {
+                          pinHata = hata;
+                          kaydediliyor = false;
+                        });
+                        return;
+                      }
+                      kaydedildi = true;
+                      Navigator.pop(ctx);
+                      return;
+                    }
                     if (!pinVar && yeniPin.length < EbeveynKontrol.yeniPinMinHane) {
                       if (ctx.mounted) {
                         vibeSnackbarGoster(
@@ -669,24 +1073,36 @@ Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
                       }
                       return;
                     }
+                    setLocal(() => kaydediliyor = true);
                     final hata = await EbeveynKontrol.pinVeSureKaydet(
                       uid: uid,
                       pin: pin,
                       dakika: dakika.round(),
                       yeniPin: pinVar && yeniPin.isNotEmpty ? yeniPin : null,
                     );
+                    if (!ctx.mounted) return;
                     if (hata != null) {
-                      if (ctx.mounted) {
-                        vibeSnackbarGoster(
-                          ctx,
-                          hata,
-                          tip: VibeMesajTipi.hata,
-                        );
+                      final alan = await _pinAlaniMesaji(uid, hata);
+                      if (!ctx.mounted) return;
+                      if (alan != null) {
+                        pinCtrl.clear();
+                        HapticFeedback.vibrate();
+                        setLocal(() {
+                          pinHata = alan;
+                          kaydediliyor = false;
+                        });
+                        return;
                       }
+                      setLocal(() => kaydediliyor = false);
+                      vibeSnackbarGoster(
+                        ctx,
+                        hata,
+                        tip: VibeMesajTipi.hata,
+                      );
                       return;
                     }
                     kaydedildi = true;
-                    if (ctx.mounted) Navigator.pop(ctx);
+                    Navigator.pop(ctx);
                   },
                   child: const Text('Kaydet'),
                 ),
@@ -703,31 +1119,174 @@ Future<bool> ebeveynAyarPaneliniAc(BuildContext context) async {
   return kaydedildi;
 }
 
-Future<String?> _pinSor(BuildContext context, String baslik) async {
-  final ctrl = TextEditingController();
-  final sonuc = await showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(baslik),
-      content: TextField(
-        controller: ctrl,
-        obscureText: true,
-        keyboardType: TextInputType.number,
-        maxLength: 8,
-        decoration: const InputDecoration(hintText: 'PIN'),
+class _PinGirisDialog extends StatefulWidget {
+  const _PinGirisDialog({required this.uid});
+
+  final String uid;
+
+  @override
+  State<_PinGirisDialog> createState() => _PinGirisDialogState();
+}
+
+class _PinGirisDialogState extends State<_PinGirisDialog> {
+  final TextEditingController _ctrl = TextEditingController();
+  String? _hata;
+  bool _islem = false;
+  int _sifirlaMs = 0;
+  bool _yuklendi = false;
+
+  bool get _hazir => EbeveynKontrol.sifirlamaHazirMi(_sifirlaMs);
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_yukle());
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _yukle() async {
+    final ayar = await EbeveynKontrol.ayarSunucudan(widget.uid);
+    if (!mounted) return;
+    final sifirla = EbeveynKontrol.sifirlaMsOku(ayar?['sifirlaMs']);
+    final kilit = EbeveynKontrol.sifirlaMsOku(ayar?['kilitBitisMs']);
+    final simdi = DateTime.now().millisecondsSinceEpoch;
+    setState(() {
+      _sifirlaMs = sifirla;
+      _yuklendi = true;
+      if (kilit > simdi) _hata = EbeveynKontrol.kilitMesaji(kilit);
+    });
+  }
+
+  Future<void> _unuttum() async {
+    if (_islem) return;
+    setState(() => _islem = true);
+    final hata = await EbeveynKontrol.sifirlamaIstegiOlustur(widget.uid);
+    if (!mounted) return;
+    if (hata != null) {
+      setState(() {
+        _hata = hata;
+        _islem = false;
+      });
+      return;
+    }
+    final ayar = await EbeveynKontrol.ayarSunucudan(widget.uid);
+    if (!mounted) return;
+    final okunan = EbeveynKontrol.sifirlaMsOku(ayar?['sifirlaMs']);
+    setState(() {
+      _sifirlaMs = okunan > 0 ? okunan : DateTime.now().millisecondsSinceEpoch;
+      _hata = null;
+      _islem = false;
+    });
+  }
+
+  Future<void> _sifirla() async {
+    final pin = _ctrl.text.trim();
+    if (pin.length < EbeveynKontrol.yeniPinMinHane) {
+      setState(() => _hata = 'PIN en az 6 hane olmalı.');
+      return;
+    }
+    if (_islem) return;
+    setState(() => _islem = true);
+    final hata = await EbeveynKontrol.pinSifirlaYeniPin(
+      uid: widget.uid,
+      yeniPin: pin,
+    );
+    if (!mounted) return;
+    if (hata == null) {
+      Navigator.pop(context, false);
+      return;
+    }
+    _ctrl.clear();
+    setState(() {
+      _hata = hata;
+      _islem = false;
+    });
+  }
+
+  Future<void> _gonder() async {
+    final pin = _ctrl.text.trim();
+    if (pin.isEmpty || _islem) return;
+    setState(() => _islem = true);
+    final hata = await EbeveynKontrol.pinIleKullanimDusur(widget.uid, pin);
+    if (!mounted) return;
+    if (hata == null) {
+      Navigator.pop(context, true);
+      return;
+    }
+    final alan = await _pinAlaniMesaji(widget.uid, hata);
+    if (!mounted) return;
+    if (alan != null) {
+      _ctrl.clear();
+      HapticFeedback.vibrate();
+      setState(() {
+        _hata = alan;
+        _islem = false;
+      });
+      return;
+    }
+    setState(() => _islem = false);
+    vibeSnackbarGoster(context, hata, tip: VibeMesajTipi.hata);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bekleyenIstek = _sifirlaMs > 0 && !_hazir;
+    return AlertDialog(
+      title: Text(_hazir ? 'Yeni PIN' : 'Ebeveyn PIN'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            controller: _ctrl,
+            obscureText: true,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            maxLength: 8,
+            enabled: !_islem,
+            decoration: InputDecoration(
+              hintText: _hazir ? 'Yeni PIN (en az 6 hane)' : 'PIN',
+              errorText: _hata,
+              errorStyle: const TextStyle(color: Colors.red),
+              errorMaxLines: 3,
+            ),
+            onSubmitted: (_) => _hazir ? _sifirla() : _gonder(),
+          ),
+          if (_hazir)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text('Günlük süre limiti bu sıfırlamada değişmez.'),
+            ),
+          if (bekleyenIstek)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(EbeveynKontrol.sifirlamaBilgiMetni(_sifirlaMs)),
+            ),
+          if (_yuklendi && _sifirlaMs == 0)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: _islem ? null : _unuttum,
+                child: const Text('PIN\'i unuttum'),
+              ),
+            ),
+        ],
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(ctx),
+          onPressed: _islem ? null : () => Navigator.pop(context, false),
           child: const Text('İptal'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-          child: const Text('Tamam'),
+          onPressed: _islem ? null : (_hazir ? _sifirla : _gonder),
+          child: Text(_hazir ? 'Kaydet' : 'Tamam'),
         ),
       ],
-    ),
-  );
-  ctrl.dispose();
-  return (sonuc == null || sonuc.isEmpty) ? null : sonuc;
+    );
+  }
 }
