@@ -1,7 +1,10 @@
 // E-posta/şifre ile giriş ekranı.
 import 'package:myvibel/tek_sefer_navigasyon.dart';
 
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:myvibel/auth_eposta.dart';
 import 'package:myvibel/app_theme.dart';
@@ -9,7 +12,9 @@ import 'package:myvibel/error_messages.dart';
 import 'package:myvibel/apple_giris_servis.dart';
 import 'package:myvibel/google_giris_servis.dart';
 import 'package:myvibel/register_page.dart';
+import 'package:myvibel/web_oturum_kaliciligi.dart';
 import 'package:myvibel/widgets/apple_giris_butonu.dart';
+import 'package:myvibel/widgets/beni_hatirla_kutusu.dart';
 import 'package:myvibel/widgets/google_giris_butonu.dart';
 import 'package:myvibel/widgets/vibe_gradient_scaffold.dart';
 import 'package:myvibel/widgets/vibe_marka_baslik.dart';
@@ -21,7 +26,10 @@ const _epostaIleGirisMesaji =
 
 // Ana giriş sayfası
 class VibeHomePage extends StatefulWidget {
-  const VibeHomePage({super.key});
+  const VibeHomePage({super.key, this.beniHatirlaGoster = kIsWeb});
+
+  /// Yalnızca web'de görünür (testte zorlanabilir).
+  final bool beniHatirlaGoster;
 
   @override
   State<VibeHomePage> createState() => _VibeHomePageState();
@@ -37,7 +45,40 @@ class _VibeHomePageState extends State<VibeHomePage> {
   bool googleYukleniyor = false;
   bool appleYukleniyor = false;
 
+  // Web: 'Beni hatırla' (varsayılan işaretli; kullanıcı dokunduysa kaydedilir).
+  BeniHatirlaTercihi _tercih = const BeniHatirlaTercihi();
+
   bool get _sosyalYukleniyor => googleYukleniyor || appleYukleniyor;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.beniHatirlaGoster) unawaited(_tercihiYukle());
+  }
+
+  Future<void> _tercihiYukle() async {
+    final kayitli = await WebOturumKaliciligi.tercihOku();
+    // Yükleme sürerken kullanıcı kutuya dokunduysa onun seçimi kalsın.
+    if (!mounted || _tercih.dokunuldu) return;
+    setState(() => _tercih = kayitli);
+  }
+
+  void _beniHatirlaDegisti(bool deger) {
+    final yeni = _tercih.kutuDegisti(deger);
+    setState(() => _tercih = yeni);
+    unawaited(WebOturumKaliciligi.tercihYaz(yeni));
+  }
+
+  /// Giriş denemesinden önce oturum kalıcılığını kutuya göre ayarlar.
+  Future<void> _girisOncesi() async {
+    if (!widget.beniHatirlaGoster) return;
+    await WebOturumKaliciligi.girisOncesi(_tercih);
+  }
+
+  Future<void> _girisBasarisiz() async {
+    if (!widget.beniHatirlaGoster) return;
+    await WebOturumKaliciligi.girisIptal();
+  }
 
   @override
   void dispose() {
@@ -65,6 +106,7 @@ class _VibeHomePageState extends State<VibeHomePage> {
     });
 
     try {
+      await _girisOncesi();
       await FirebaseAuth.instance.signInWithEmailAndPassword(
         email: email,
         password: sifre,
@@ -93,9 +135,11 @@ class _VibeHomePageState extends State<VibeHomePage> {
       }
 
       debugPrint('Giris Auth hatasi: ${e.code} ${e.message}');
+      await _girisBasarisiz();
       mesajGoster(mesaj);
     } catch (e) {
       debugPrint('Giris beklenmeyen hata: $e');
+      await _girisBasarisiz();
       mesajGoster(
         internetAwareErrorMessage(
           error: e,
@@ -115,10 +159,13 @@ class _VibeHomePageState extends State<VibeHomePage> {
     setState(() => googleYukleniyor = true);
     try {
       // Her seferinde hesap seçici çıksın.
+      await _girisOncesi();
       final sonuc = await GoogleGirisServis.girisYap(hesabiYenidenSec: true);
+      if (sonuc == GoogleGirisSonuc.iptal) await _girisBasarisiz();
       if (!mounted || sonuc == GoogleGirisSonuc.iptal) return;
       // AuthControlPage yönlendirir; web'de pop boş ekran yapıyor.
     } catch (e) {
+      await _girisBasarisiz();
       await GoogleGirisServis.googleOturumunuKapat();
       if (!mounted) return;
       final mesaj = GoogleGirisServis.hataMesaji(e);
@@ -131,10 +178,13 @@ class _VibeHomePageState extends State<VibeHomePage> {
   Future<void> appleIleDevam() async {
     setState(() => appleYukleniyor = true);
     try {
+      await _girisOncesi();
       final sonuc = await AppleGirisServis.girisYap();
+      if (sonuc == AppleGirisSonuc.iptal) await _girisBasarisiz();
       if (!mounted || sonuc == AppleGirisSonuc.iptal) return;
       // AuthControlPage yönlendirir; web'de pop boş ekran yapıyor.
     } catch (e) {
+      await _girisBasarisiz();
       if (!mounted) return;
       final mesaj = AppleGirisServis.hataMesaji(e);
       if (mesaj.isNotEmpty) mesajGoster(mesaj);
@@ -222,20 +272,35 @@ class _VibeHomePageState extends State<VibeHomePage> {
                           ikon: Icons.key_rounded,
                         ),
                       ),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton(
-                          onPressed:
-                              isLoading ? null : sifremiUnuttumPaneliniAc,
-                          child: Text(
-                            "Şifremi unuttum",
-                            style: TextStyle(
-                              color: vibe.mutedText,
-                              fontSize: 13,
-                              decoration: TextDecoration.underline,
+                      Row(
+                        children: [
+                          Expanded(
+                            child: widget.beniHatirlaGoster
+                                ? Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: BeniHatirlaKutusu(
+                                      deger: _tercih.hatirla,
+                                      onChanged:
+                                          (isLoading || _sosyalYukleniyor)
+                                              ? null
+                                              : _beniHatirlaDegisti,
+                                    ),
+                                  )
+                                : const SizedBox.shrink(),
+                          ),
+                          TextButton(
+                            onPressed:
+                                isLoading ? null : sifremiUnuttumPaneliniAc,
+                            child: Text(
+                              "Şifremi unuttum",
+                              style: TextStyle(
+                                color: vibe.mutedText,
+                                fontSize: 13,
+                                decoration: TextDecoration.underline,
+                              ),
                             ),
                           ),
-                        ),
+                        ],
                       ),
                       const SizedBox(height: 12),
                       SizedBox(

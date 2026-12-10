@@ -3,4 +3,6 @@
     <color name="vibe_window_background">#FF1A002E</color>
     <color name="vibe_splash_background">#FF1A002E</color>
 	<color name="ic_launcher_background">#1A002E</color>
+    <!-- Bildirim simgesi vurgu rengi (marka moru) -->
+    <color name="notification_accent">#FF9B78FF</color>
 </resources>

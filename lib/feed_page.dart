@@ -72,6 +72,43 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
     );
   }
 
+  // Web tarayıcı bildirimine tıklanınca ilgili sohbeti açar.
+  Future<void> _bildirimdenSohbetAc(String chatId, String gonderenUid) async {
+    final doc = await FirebaseFirestore.instance
+        .collection('users')
+        .doc(gonderenUid)
+        .get();
+    if (!mounted) return;
+    final data = doc.data() ?? <String, dynamic>{};
+    final ad = (data['adSoyad'] ?? 'Vibe Kullanıcısı').toString();
+    final kullanici = (data['kullaniciAdi'] ?? 'kullanici').toString();
+    final foto = (data['photoUrl'] ?? '').toString();
+    final avatar = (data['avatarKey'] ?? '').toString();
+    if (kIsWeb && webMasaustuMu(context)) {
+      _sohbetiAc(WebSohbetHedef(
+        chatId: chatId,
+        otherUid: gonderenUid,
+        otherDisplayName: ad,
+        otherUsername: kullanici,
+        otherPhotoUrl: foto,
+        otherAvatarKey: avatar,
+      ));
+      return;
+    }
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ChatPage(
+          chatId: chatId,
+          otherUid: gonderenUid,
+          otherDisplayName: ad,
+          otherUsername: kullanici,
+          otherPhotoUrl: foto,
+          otherAvatarKey: avatar,
+        ),
+      ),
+    );
+  }
+
   void _sohbetiAc([WebSohbetHedef? hedef]) {
     setState(() {
       _sohbetAcik = true;
@@ -122,6 +159,7 @@ class _FeedPageState extends State<FeedPage> with WidgetsBindingObserver {
         if (!mounted) return null;
         return Navigator.of(context, rootNavigator: true);
       },
+      sohbetAc: _bildirimdenSohbetAc,
     );
     AnaKabuk.aktif = _kabuk;
     _mascotDakikaTimerBaslat();

@@ -2,12 +2,15 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:myvibel/ebeveyn_kontrol.dart';
 import 'package:myvibel/ekran_koruma.dart';
 import 'package:myvibel/google_giris_servis.dart';
 import 'package:myvibel/legal_pages.dart';
 import 'package:myvibel/sosyal_servis.dart';
+import 'package:myvibel/web_bildirim_servis.dart';
+import 'package:myvibel/web_oturum_kaliciligi.dart';
 import 'package:myvibel/widgets/vibe_gradient_scaffold.dart';
 import 'package:myvibel/yas_dogrulama.dart';
 import 'package:myvibel/yasal_icerik.dart';
@@ -91,6 +94,7 @@ class _YasHesapKapsayiciState extends State<YasHesapKapsayici> {
     if (uid != null) {
       unawaited(_onbellektenYukle(uid));
       _dinlemeyeBasla(uid);
+      if (kIsWeb) WebBildirimServis.instance.oturumAcildi(uid);
     }
   }
 
@@ -100,6 +104,7 @@ class _YasHesapKapsayiciState extends State<YasHesapKapsayici> {
       YasHesapKontrol._aktif = null;
     }
     _abonelik?.cancel();
+    if (kIsWeb) WebBildirimServis.instance.oturumKapandi();
     unawaited(EkranKoruma.ayarla(false));
     super.dispose();
   }
@@ -126,6 +131,16 @@ class _YasHesapKapsayiciState extends State<YasHesapKapsayici> {
       _kontrol._dogumuAyarla(dogum);
       unawaited(EkranKoruma.ayarla(_kontrol.cocukHesabi || _kontrol.yasAlti));
       if (mounted) setState(() {});
+      // Sunucudan gelen ilk yanıt: web'de oturum kalıcılığı ve tarayıcı
+      // bildirimleri hesabın yaşına göre belirlenir (dogum yoksa eski hesap = 18+).
+      if (kIsWeb && !(snap.metadata.isFromCache && !snap.exists)) {
+        final yasAltiMi = _kontrol.yasAlti || _kontrol.cocukHesabi;
+        unawaited(WebOturumKaliciligi.yasBelirlendi(yasAltiMi: yasAltiMi));
+        WebBildirimServis.instance.yasDurumu(
+          mesajAcik: _kontrol.mesajAcik,
+          engelli: _kontrol.yasAlti,
+        );
+      }
       if (dogum != null) {
         unawaited(_onbellegiYaz(uid, dogum));
         unawaited(_bayraklariSenkronizeEt(uid, dogum));

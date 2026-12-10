@@ -6,11 +6,15 @@ class AnaKabuk {
     required this.sekmeyeGit,
     required this.ortaNavigator,
     required this.kokNavigator,
+    this.sohbetAc,
   });
 
   final void Function(int indeks) sekmeyeGit;
   final NavigatorState? Function() ortaNavigator;
   final NavigatorState? Function() kokNavigator;
+
+  /// Bildirimden sohbet açma (web tarayıcı bildirimine tıklanınca).
+  final Future<void> Function(String chatId, String gonderenUid)? sohbetAc;
 
   static AnaKabuk? aktif;
 

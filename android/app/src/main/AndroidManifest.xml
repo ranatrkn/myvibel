@@ -43,6 +43,15 @@
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
+        <!-- Durum cubugu bildirim simgesi: beyaz MV (drawable-*/ic_stat_mv).
+             Kaynak kodda yalnizca Dart metniyle (@drawable/ic_stat_mv) anildigi icin
+             release kucultmesi onu siliyordu; buradaki referans + res/raw/keep.xml korur. -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_mv" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@color/notification_accent" />
         <meta-data
             android:name="com.google.android.gms.ads.APPLICATION_ID"
             android:value="ca-app-pub-4786108844945952~4156557723"/>

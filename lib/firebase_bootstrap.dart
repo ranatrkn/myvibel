@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 
 import 'app_check_config.dart';
 import 'firebase_options.dart';
+import 'web_oturum_kaliciligi.dart';
 
 // Firebase çekirdek + güvenlik servislerini başlatır
 Future<void> firebaseGuvenlikBaslat() async {
@@ -20,8 +21,11 @@ Future<void> firebaseGuvenlikBaslat() async {
   // (null → FirebaseError). Varsayılan Firestore ayarı kullan; sadece oturum.
   if (kIsWeb) {
     try {
-      // Sekme/tarayıcı kapanınca oturum bitsin; her ziyarette giriş.
-      await FirebaseAuth.instance.setPersistence(Persistence.SESSION);
+      // Varsayılan SESSION: ortak bilgisayarda (özellikle 15-17 yaş hesaplarında)
+      // tarayıcı kapanınca oturum bitsin. Kullanıcı girişte 'Beni hatırla'
+      // seçtiyse (18+ ya da kutuya kendisi dokunduysa) son uygulanan LOCAL
+      // kalıcılık burada geri yüklenir. Ayrıntı: web_oturum_kaliciligi.dart.
+      await WebOturumKaliciligi.baslangic();
     } catch (e) {
       debugPrint('Auth persistence: $e');
     }
