@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform, TargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:myvibel/alinti_gonderi.dart';
@@ -52,6 +53,8 @@ import 'package:myvibel/widgets/vibe_ikonlar.dart';
 import 'package:myvibel/widgets/web_shell.dart';
 import 'package:myvibel/widgets/vibe_gradient_scaffold.dart';
 import 'package:myvibel/vibe_snackbar.dart';
+import 'package:myvibel/maskot_bildirim_servis.dart';
+import 'package:myvibel/web_bildirim_servis.dart';
 import 'package:myvibel/widgets/begenenler_paneli.dart';
 import 'package:myvibel/widgets/yorum_paneli.dart';
 
@@ -923,6 +926,32 @@ class ProfilePageState extends State<ProfilePage> {
     }
   }
 
+  // "Bildirimleri aç": web'de tarayıcı, Android'de sistem bildirim izni.
+  bool get bildirimIzniSatiriGorunsun => kIsWeb
+      ? WebBildirimServis.instance.izinIstenebilir
+      : defaultTargetPlatform == TargetPlatform.android;
+
+  Future<void> bildirimIzniniIste() async {
+    final bool acik;
+    if (kIsWeb) {
+      acik = await WebBildirimServis.instance.izniAyarlardanIste() ==
+          'granted';
+    } else {
+      acik = await MaskotBildirimServis.bildirimIzniIste();
+    }
+    if (!mounted) return;
+    if (acik) {
+      mesajGoster("Bildirimler açık", tip: VibeMesajTipi.basari);
+    } else {
+      mesajGoster(
+        kIsWeb
+            ? "Tarayıcı ayarlarından bildirim iznini açman gerekiyor"
+            : "Telefon ayarlarından bildirim iznini açman gerekiyor",
+        tip: VibeMesajTipi.uyari,
+      );
+    }
+  }
+
   // Ayarlar paneli
   void ayarlarPaneliniAc(
     String mascotIsim,
@@ -1097,6 +1126,24 @@ class ProfilePageState extends State<ProfilePage> {
                           },
                         ),
                       ],
+                      if (bildirimIzniSatiriGorunsun)
+                        ListTile(
+                          leading: Icon(Icons.notifications_active_outlined,
+                              color: sheetVibe.mutedText),
+                          title: Text(
+                            "Bildirimleri aç",
+                            style: TextStyle(color: onSurface),
+                          ),
+                          subtitle: Text(
+                            "Mesaj ve bildirimlerin için izin iste",
+                            style: TextStyle(
+                                color: sheetVibe.mutedText, fontSize: 12),
+                          ),
+                          onTap: () {
+                            Navigator.pop(sheetContext);
+                            unawaited(bildirimIzniniIste());
+                          },
+                        ),
                       ListTile(
                         leading: Icon(Icons.block, color: sheetVibe.mutedText),
                         title: Text(

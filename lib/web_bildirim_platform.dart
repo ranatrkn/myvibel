@@ -17,6 +17,12 @@ abstract class WebBildirimPlatform {
   /// Sekme görünür VE pencere odakta mı (öyleyse bildirim gösterilmez).
   bool get sekmeOdakta;
 
+  /// Sekme görünür mü (arka plan sekmesi değil). Odak aranmaz.
+  bool get sekmeGorunur;
+
+  /// Sekme görünürlüğü değişince [degisti] çağrılır; dönen işlev dinlemeyi bırakır.
+  VoidCallback gorunurlukDinle(VoidCallback degisti);
+
   /// Bildirimi gösterir; tıklanınca sekmeyi öne alır ve [tiklandi] çağrılır.
   /// Gösterilemediyse (ör. mobil tarayıcı kısıtı) false döner.
   bool goster({

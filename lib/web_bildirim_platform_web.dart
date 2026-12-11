@@ -42,6 +42,15 @@ class _WebPlatform implements WebBildirimPlatform {
   }
 
   @override
+  bool get sekmeGorunur => !(html.document.hidden ?? false);
+
+  @override
+  VoidCallback gorunurlukDinle(VoidCallback degisti) {
+    final abone = html.document.onVisibilityChange.listen((_) => degisti());
+    return () => abone.cancel();
+  }
+
+  @override
   bool goster({
     required String baslik,
     required String govde,

@@ -1522,9 +1522,12 @@ class MascotServis {
         _fazStatlariniHizala(robot, seviye);
         if (hamRobot is! Map) {
           tx.update(ref, {'robot': robot});
+          yumurtaHatirlatmalariniTemizle(robot);
           return MascotSenkronSonuc(robot: parse(robot), mesajlar: const []);
         }
         if (!odaAcik(seviye)) {
+          // Yumurta: eskiden kurulmuş açlık/uyku hatırlatmaları varsa iptal et.
+          yumurtaHatirlatmalariniTemizle(robot);
           return MascotSenkronSonuc(robot: parse(robot), mesajlar: const []);
         }
         final onceki = Map<String, dynamic>.from(robot);
@@ -1548,6 +1551,21 @@ class MascotServis {
 
   static void _bakimBildirimleriniYenile(Map<String, dynamic> robot) {
     unawaited(MaskotBildirimServis.planlaHaritadan(robot));
+  }
+
+  /// Yumurta dönemindeki Vibel için cihazda bekleyen açlık/uyku
+  /// hatırlatmalarını iptal eder. Uygulama açılışında ve öne gelince çalışan
+  /// senkron üzerinden tetiklenir.
+  @visibleForTesting
+  static Future<void> Function()? yumurtaTemizlikZorla;
+
+  static void yumurtaHatirlatmalariniTemizle(Map<String, dynamic> robot) {
+    if (kIsWeb) return;
+    if (!MaskotBildirimServis.yumurtaDonemiMi(_int(robot['seviye'], 1))) return;
+    final zorla = yumurtaTemizlikZorla;
+    unawaited(zorla != null
+        ? zorla()
+        : MaskotBildirimServis.tumBakimHatirlatmalariniIptalEt());
   }
 
   static bool _robotOynanisAyni(
@@ -1582,7 +1600,10 @@ class MascotServis {
         final snap = await tx.get(ref);
         if (!snap.exists) return;
         final robot = _robotHaritasi(snap.data()?['robot']);
-        if (!odaAcik(_int(robot['seviye'], 1))) return;
+        if (!odaAcik(_int(robot['seviye'], 1))) {
+          yumurtaHatirlatmalariniTemizle(robot);
+          return;
+        }
         final onceki = Map<String, dynamic>.from(robot);
         _zamanGuncelle(robot, _simdiMs());
         if (_robotOynanisAyni(onceki, robot)) return;

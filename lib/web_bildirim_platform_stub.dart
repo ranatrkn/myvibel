@@ -19,6 +19,12 @@ class _YokPlatform implements WebBildirimPlatform {
   bool get sekmeOdakta => true;
 
   @override
+  bool get sekmeGorunur => true;
+
+  @override
+  VoidCallback gorunurlukDinle(VoidCallback degisti) => () {};
+
+  @override
   bool goster({
     required String baslik,
     required String govde,

@@ -17,6 +17,7 @@ import 'package:myvibel/sosyal/sosyal_core.dart';
 import 'package:myvibel/sosyal_servis.dart';
 import 'package:myvibel/utils/tarih_saat.dart';
 import 'package:myvibel/vibe_snackbar.dart';
+import 'package:myvibel/web_bildirim_platform.dart';
 import 'package:myvibel/widgets/vibe_ikonlar.dart';
 import 'package:myvibel/widgets/web_shell.dart';
 import 'package:myvibel/yas_hesap_kontrol.dart';
@@ -56,8 +57,27 @@ class NotificationsPageState extends State<NotificationsPage>
   bool _okunduMu(QueryDocumentSnapshot<Map<String, dynamic>> doc) =>
       doc.data()["okundu"] == true && !_ziyaretteOkunanIdler.contains(doc.id);
 
+  final WebBildirimPlatform _webPlatform = webBildirimPlatformOlustur();
+  VoidCallback? _gorunurlukIptal;
+
+  /// Sekme/uygulama arka plandayken bildirimler okundu sayılmaz.
+  bool get _ekrandaGorunuyor {
+    if (!_webPlatform.sekmeGorunur) return false;
+    final durum = WidgetsBinding.instance.lifecycleState;
+    return durum == null ||
+        durum == AppLifecycleState.resumed ||
+        durum == AppLifecycleState.inactive;
+  }
+
+  void _gorunurlukDegisti() {
+    if (!mounted || !widget.aktif || !_ekrandaGorunuyor) return;
+    final snap = _bildirimSnap;
+    if (snap != null) _gorulenleriOkunduYap(snap);
+  }
+
   void _gorulenleriOkunduYap(QuerySnapshot<Map<String, dynamic>> snap) {
     if (!widget.aktif || !webMasaustuMu(context)) return;
+    if (!_ekrandaGorunuyor) return;
     final yeni = snap.docs.where((d) {
       final data = d.data();
       return data["okundu"] != true &&
@@ -80,6 +100,7 @@ class NotificationsPageState extends State<NotificationsPage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _gorunurlukIptal = _webPlatform.gorunurlukDinle(_gorunurlukDegisti);
     _engelleriYukle();
     _bildirimDinlemeyiAyarla();
   }
@@ -101,6 +122,7 @@ class NotificationsPageState extends State<NotificationsPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _gorunurlukIptal?.call();
     _bildirimAbonelik?.cancel();
     super.dispose();
   }
@@ -111,6 +133,7 @@ class NotificationsPageState extends State<NotificationsPage>
     if (state == AppLifecycleState.resumed && widget.aktif) {
       _engelleriYukle();
       _bildirimDinlemeyiAyarla();
+      _gorunurlukDegisti();
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.inactive) {
       _bildirimAbonelik?.cancel();

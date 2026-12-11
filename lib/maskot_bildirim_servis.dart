@@ -85,9 +85,41 @@ class MaskotBildirimServis {
     );
   }
 
+  /// 1-5. seviyede Vibel yumurtadir; tokluk 6. seviyede acilir.
+  static bool yumurtaDonemiMi(int seviye) => seviye < _toklukSeviye;
+
+  /// Tum aclik/uyku hatirlatmalarini (yaklasma + dongu) iptal eder ve dongu
+  /// baslangiclarini sifirlar. Izin istemez.
+  static Future<void> tumBakimHatirlatmalariniIptalEt() async {
+    if (kIsWeb) return;
+    await baslat();
+    if (!_hazir) return;
+    await _eklenti.cancel(_idAclikYaklasma);
+    await _eklenti.cancel(_idUykuYaklasma);
+    await _aclikDongusunuSifirla();
+    await _uykuDongusunuSifirla();
+  }
+
+  /// Ayarlardan elle: Android bildirim iznini ister. İzin verildiyse true.
+  static Future<bool> bildirimIzniIste() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    await baslat();
+    final izin = await _eklenti
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.requestNotificationsPermission();
+    return izin == true;
+  }
+
   static Future<void> planlaHaritadan(Map<String, dynamic> robot) async {
     if (kIsWeb) return;
     await baslat();
+    final seviye = _int(robot['seviye'], 1);
+    // Yumurta (1-5): aclik/uyku hatirlatmasi yok; onceden kurulmus olanlari da iptal et.
+    if (yumurtaDonemiMi(seviye)) {
+      await tumBakimHatirlatmalariniIptalEt();
+      return;
+    }
     final izin = await _eklenti
         .resolvePlatformSpecificImplementation<
             AndroidFlutterLocalNotificationsPlugin>()
@@ -98,7 +130,6 @@ class MaskotBildirimServis {
             AndroidFlutterLocalNotificationsPlugin>()
         ?.requestExactAlarmsPermission();
 
-    final seviye = _int(robot['seviye'], 1);
     final isim = (robot['isim'] ?? 'Vibel').toString().trim();
     final ad = isim.isEmpty ? 'Vibel' : isim;
     final tokluk = _int(robot['tokluk'], 80).clamp(0, 100);
@@ -111,12 +142,6 @@ class MaskotBildirimServis {
     await _eklenti.cancel(_idUykuYaklasma);
     await _aclikDongusunuIptal();
     await _uykuDongusunuIptal();
-
-    if (seviye < _toklukSeviye) {
-      await _aclikDongusunuSifirla();
-      await _uykuDongusunuSifirla();
-      return;
-    }
 
     if (tokluk > _toklukEsik) {
       await _aclikDongusunuSifirla();

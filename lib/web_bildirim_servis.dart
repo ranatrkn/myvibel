@@ -301,6 +301,19 @@ class WebBildirimServis {
 
   // ---- İzin ----------------------------------------------------------
 
+  /// Ayarlardaki "Bildirimleri aç" için: tarayıcı bildirimi bu cihazda var mı.
+  bool get izinIstenebilir => kIsWeb && _p.destekleniyor;
+
+  /// Ayarlardan elle izin ister. 'granted' ya da 'denied' ('default' = kapatıldı)
+  /// döner. Tarayıcı engellediyse pencere açılmaz; kullanıcı ayarlardan açmalı.
+  Future<String> izniAyarlardanIste() async {
+    if (!izinIstenebilir) return 'denied';
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(prefsSoruldu, true); // otomatik soru tekrar çıkmasın
+    if (_p.izin != 'default') return _p.izin;
+    return _p.izinIste();
+  }
+
   void _izinSorusunuPlanla() {
     if (_izinZamanlayici != null) return;
     if (_p.izin != 'default') return;
